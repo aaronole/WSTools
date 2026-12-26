@@ -39,6 +39,18 @@ TM.formValues = function (doc) {
   }
   return out;
 };
+/* the words shown in a select box right now (for example "Not Complete") */
+TM.selectedLabel = function (doc, name) {
+  var sels = doc.querySelectorAll('select'), i, j, opts, pick = null;
+  for (i = 0; i < sels.length; i++) {
+    if (TM.attr(sels[i], 'name') !== name) { continue; }
+    opts = sels[i].querySelectorAll('option');
+    for (j = 0; j < opts.length; j++) { if (opts[j].hasAttribute('selected')) { pick = opts[j]; break; } }
+    if (!pick && opts.length) { pick = opts[0]; }
+    return pick ? TM.textOf(pick) : '';
+  }
+  return '';
+};
 /* WellSky sometimes wraps a page in JSON {title, html}; return the html either way */
 TM.htmlOf = function (text) {
   var j = null;
@@ -75,15 +87,16 @@ TM.parseWeekly = function (html, week) {
 
 /* ---------- a past visit's form: /carelogs/edit-carelog/ID/ ---------- */
 TM.parseCarelog = function (text) {
-  var f = TM.formValues(TM.dom(TM.htmlOf(text)));
+  var doc = TM.dom(TM.htmlOf(text)), f = TM.formValues(doc);
   if (f.date_start === undefined && f.status === undefined) { return null; }
   return {
-    statusCode: f.status || '', dateStart: f.date_start || '', timeStart: f.time_start || '', dateEnd: f.date_end || '', timeEnd: f.time_end || '',
+    statusCode: f.status || '', statusLabel: TM.selectedLabel(doc, 'status'),
+    dateStart: f.date_start || '', timeStart: f.time_start || '', dateEnd: f.date_end || '', timeEnd: f.time_end || '',
     billMethod: f.bill_rate_method || '', billAmount: f.bill_rate_custom_amount || '', payMethod: f.pay_rate_method || '', payAmount: f.pay_rate_custom_amount || ''
   };
 };
 
-/* ---------- a shift's form: /scheduling/edit-shift/CLIENT/SHIFT/ ---------- */
+/* ---------- a shift's form: /scheduling/edit-shift/CLIENT/SHIFT/ (future shifts only) ---------- */
 TM.parseShiftForm = function (text) {
   var doc = TM.dom(TM.htmlOf(text)), f = TM.formValues(doc), lis = doc.querySelectorAll('li.task'), tasks = [], i, t, txt;
   if (f.date_start === undefined && f.frequency === undefined) { return null; }
@@ -132,12 +145,12 @@ TM.parseList = function (text, cols) {
 TM.clientFromRow = function (o) {
   var m = /\/clients\/(\d+)\//.exec(o.name);
   return { clientId: m ? m[1] : '', name: TM.stripHtml(o.name), profileId: TM.stripHtml(o['profile-id']).replace(/\D/g, ''),
-    home: TM.phone(o.home), mobile: TM.phone(o.mobile), work: TM.phone(o.work), city: TM.stripHtml(o.city), location: TM.stripHtml(o.location) };
+    home: TM.phone(o.home), mobile: TM.phone(o.mobile), work: TM.phone(o.work), city: TM.stripHtml(o.city) };
 };
 TM.caregiverFromRow = function (o) {
   var m = /\/caregivers\/(\d+)\//.exec(o.caregiver);
   return { caregiverId: m ? m[1] : '', name: TM.stripHtml(o.caregiver), profileId: TM.stripHtml(o['profile-id']).replace(/\D/g, ''),
-    email: TM.stripHtml(o.email), mobile: TM.phone(o.mobile), home: TM.phone(o.home), work: TM.phone(o.work), city: TM.stripHtml(o.city), location: TM.stripHtml(o.location) };
+    email: TM.stripHtml(o.email), mobile: TM.phone(o.mobile), home: TM.phone(o.home), work: TM.phone(o.work), city: TM.stripHtml(o.city) };
 };
 
 /* ---------- the rate-policy lookup ---------- */
@@ -168,8 +181,9 @@ TM.parseSelfTest = function () {
     t('weekly tile 1', [w.tiles[0].type, w.tiles[0].rawClass, w.tiles[0].id, w.tiles[0].clientId, w.tiles[0].cgId, w.tiles[0].cgName, w.tiles[0].shiftId, w.tiles[0].carelogId, w.tiles[0].rowName],
       ['care_log', 'COMPLETED', '11111', '5001', '901', 'Roe, Jim', '22222', '11111', 'Doe, Jane']);
     t('weekly tile 2', [w.tiles[1].rawClass, w.tiles[1].cgId, w.tiles[1].shiftId, w.tiles[1].start.iso], ['OPEN_SHIFT', '', '33333', '2026-12-27']);
-    var cl = TM.parseCarelog(JSON.stringify({ title: 'x', html: '<select name="status"><option value="30" selected>Complete</option><option value="40">No</option></select><input name="date_start" value="12/14/2026"><input name="time_start" value="08:33 AM"><select name="bill_rate_method"><option value="2" selected>Per Visit</option></select><input name="bill_rate_custom_amount" value="79.96">' }));
-    t('carelog', [cl.statusCode, cl.dateStart, cl.timeStart, cl.billMethod, cl.billAmount], ['30', '12/14/2026', '08:33 AM', '2', '79.96']);
+    var cl = TM.parseCarelog(JSON.stringify({ title: 'x', html: '<select name="status"><option value="20">In Progress</option><option value="30">Complete</option><option value="40" selected>Not Complete</option></select><input name="date_start" value="12/14/2026"><input name="time_start" value="08:33 AM"><select name="bill_rate_method"><option value="2" selected>Per Visit</option></select><input name="bill_rate_custom_amount" value="79.96">' }));
+    t('carelog', [cl.statusCode, cl.statusLabel, cl.dateStart, cl.timeStart, cl.billMethod, cl.billAmount], ['40', 'Not Complete', '12/14/2026', '08:33 AM', '2', '79.96']);
+    t('carelog without a selected status shows the first choice', TM.parseCarelog('<select name="status"><option value="30">Complete</option></select><input name="date_start" value="1/1/2026">').statusLabel, 'Complete');
     var sf = TM.parseShiftForm('<form><input name="date_start" value="12/28/2026"><select name="frequency"><option value="10">None</option><option value="2" selected>Weekly</option></select><input name="repeat_until" value="02/02/2027">' +
       '<input type="radio" name="client_rate_type" value="1"><input type="radio" name="client_rate_type" value="2" checked><input type="radio" name="caregiver_rate_type" value="1" checked>' +
       '<ul><li class="task">Bathing<a class="edit-task" href="/x/"></a></li><li class="task">Meals</li><li class="task">Meals</li></ul>' +
@@ -182,9 +196,10 @@ TM.parseSelfTest = function () {
       '<tr class="task_record"><td>9:15</td><td><a class="task_title">Laundry</a></td><td class="icon"><img src="/static/no_change.png"></td></tr></table></div></div>');
     t('daily blocks', dl.length, 1); t('daily ids', !!dl[0].ids['11111'], true);
     t('daily tasks', dl[0].tasks.map(function (x) { return x.title + ':' + x.state; }), ['Bathing:Completed', 'Meals:Not Completed', 'Laundry:Not Marked']);
-    var pl = TM.parseList(JSON.stringify({ draw: 1, recordsTotal: 2, data: [{ name: '<a href="/clients/5001/">Doe, Jane</a>', home: '(801) 555-1234', mobile: '', city: 'Orem', location: 'Utah County', 'profile-id': '700001' }] }), TM.CLIENT_LIST_COLS);
+    var pl = TM.parseList(JSON.stringify({ draw: 1, recordsTotal: 2, data: [{ name: '<a href="/clients/5001/">Doe, Jane</a>', home: '(801) 555-1234', mobile: '', city: 'Orem', location: 'Stonebridge South', 'profile-id': '700001' }] }), TM.CLIENT_LIST_COLS);
     var cr = TM.clientFromRow(pl.rows[0]);
     t('list', [pl.ok, pl.total, cr.clientId, cr.name, cr.home, cr.city, cr.profileId], [true, 2, '5001', 'Doe, Jane', '801-555-1234', 'Orem', '700001']);
+    t('the old location column is not carried', 'location' in cr, false);
     var pp = TM.parsePolicies(JSON.stringify({ data: { client_rate_policies: [{ id: 'A', name: 'N', base_amount: '79.96' }], caregiver_rate_policies: [], version: 9 } }));
     t('policies', [pp.client.length, pp.version, TM.policySignature(pp.client)], [1, '9', 'A=79.96']);
   } catch (e) { bad.push('parse.js crashed in its self-check: ' + e); }
