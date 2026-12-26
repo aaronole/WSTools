@@ -4,7 +4,7 @@ var TM_LOADED = [];
 var TM = {};
 TM.SELF = [];
 
-TM.VERSION = '0.5.1';
+TM.VERSION = '0.5.2';
 TM.REQUIRED_FILES = ['core.js', 'bookmarklet.js', 'parse.js', 'csv.js', 'report.js', 'run.js', 'app.js', 'main.js'];
 TM.MIN_BM_VERSION = 2;
 
@@ -284,9 +284,10 @@ TM.CAREGIVER_COLS = [
   TM.col('city', 'City'), TM.col('state', 'State'), TM.col('zip', 'ZIP'), TM.col('mobile', 'Mobile Phone'), TM.col('home', 'Home Phone'),
   TM.col('work', 'Work Phone'), TM.col('email', 'Email'), TM.col('location', 'Location')
 ];
+/* (the schedule tile's raw colour class is no longer a column; the Status column is the one to use) */
 TM.FUTURE_COLS = [
   TM.col('week', 'Week Of', 'date'), TM.col('client', 'Client'), TM.col('clientId', 'Client ID'), TM.col('caregiver', 'Caregiver'), TM.col('caregiverId', 'Caregiver ID'),
-  TM.col('start', 'Start', 'datetime'), TM.col('end', 'End', 'datetime'), TM.col('status', 'Status'), TM.col('rawStatus', 'WellSky Status'),
+  TM.col('start', 'Start', 'datetime'), TM.col('end', 'End', 'datetime'), TM.col('status', 'Status'),
   TM.col('billMethod', 'Bill Method'), TM.col('billRate', 'Bill Rate', 'money'), TM.col('billRateName', 'Bill Rate Name'),
   TM.col('payMethod', 'Pay Method'), TM.col('payRate', 'Pay Rate', 'money'), TM.col('payRateName', 'Pay Rate Name'), TM.col('rateSource', 'Rate Source'),
   TM.col('tasksToDo', 'Tasks To Complete'), TM.col('recurrence', 'Recurrence'), TM.col('shiftId', 'Shift ID'), TM.col('flags', 'Flags')
@@ -294,7 +295,7 @@ TM.FUTURE_COLS = [
 TM.PAST_COLS = [
   TM.col('week', 'Week Of', 'date'), TM.col('client', 'Client'), TM.col('clientId', 'Client ID'), TM.col('caregiver', 'Caregiver'), TM.col('caregiverId', 'Caregiver ID'),
   TM.col('start', 'Start', 'datetime'), TM.col('end', 'End', 'datetime'), TM.col('clockIn', 'Clock In', 'datetime'), TM.col('clockOut', 'Clock Out', 'datetime'),
-  TM.col('status', 'Status'), TM.col('rawStatus', 'WellSky Status'), TM.col('billMethod', 'Bill Method'), TM.col('billRate', 'Bill Rate', 'money'),
+  TM.col('status', 'Status'), TM.col('billMethod', 'Bill Method'), TM.col('billRate', 'Bill Rate', 'money'),
   TM.col('payMethod', 'Pay Method'), TM.col('payRate', 'Pay Rate', 'money'), TM.col('rateSource', 'Rate Source'),
   TM.col('tasksDone', 'Tasks Completed'), TM.col('tasksNot', 'Tasks Not Completed'), TM.col('tasksNotMarked', 'Tasks Not Marked'),
   TM.col('carelogId', 'Carelog ID'), TM.col('shiftId', 'Shift ID'), TM.col('flags', 'Flags')
@@ -391,6 +392,8 @@ TM.selfTest = function () {
     var keysOf = function (cols) { return cols.map(function (c) { return c.key; }); };
     t('Location is on Clients and Caregivers only', [keysOf(TM.CLIENT_COLS).indexOf('location') >= 0, keysOf(TM.CAREGIVER_COLS).indexOf('location') >= 0, keysOf(TM.FUTURE_COLS).indexOf('location') >= 0, keysOf(TM.PAST_COLS).indexOf('location') >= 0], [true, true, false, false]);
     t('there is no Branch column anywhere', keysOf(TM.CLIENT_COLS).concat(keysOf(TM.CAREGIVER_COLS), keysOf(TM.FUTURE_COLS), keysOf(TM.PAST_COLS)).indexOf('branch'), -1);
+    t('the WellSky Status column is gone from both shift files (Status is the only status column)', [keysOf(TM.FUTURE_COLS).indexOf('rawStatus'), keysOf(TM.PAST_COLS).indexOf('rawStatus'), keysOf(TM.FUTURE_COLS).indexOf('status') >= 0, keysOf(TM.PAST_COLS).indexOf('status') >= 0], [-1, -1, true, true]);
+    t('no column titled WellSky Status anywhere', TM.FUTURE_COLS.concat(TM.PAST_COLS).filter(function (c) { return /wellsky status/i.test(c.title); }).length, 0);
     t('past visits carry no rate names and no recurrence', keysOf(TM.PAST_COLS).filter(function (k) { return /RateName|recurrence/.test(k); }), []);
     t('future shifts keep recurrence', keysOf(TM.FUTURE_COLS).indexOf('recurrence') >= 0, true);
     TM.DATASETS.concat([TM.RUNLOG]).forEach(function (ds) {
