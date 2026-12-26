@@ -132,14 +132,20 @@ TM.parseDailyLog = function (html) {
   return out;
 };
 
-/* ---------- the two lists (DataTables answers) ---------- */
+/* ---------- the two lists (DataTables answers) ----------
+   Every column WellSky sends is kept (not only the ones we ask for by name), so the tool can find the
+   true location column itself. Rows that arrive as plain lists keep their extra cells as col15, col16 ... */
 TM.parseList = function (text, cols) {
-  var j = TM.jsonOf(text), data, total;
+  var j = TM.jsonOf(text), data, total, cell = function (v) { return (v == null || typeof v === 'object') ? '' : String(v); };
   if (!j || typeof j !== 'object') { return { ok: false, rows: [], total: null }; }
   data = j.data || j.aaData; total = j.recordsTotal !== undefined ? j.recordsTotal : (j.iTotalRecords !== undefined ? j.iTotalRecords : null);
   if (!Array.isArray(data)) { return { ok: false, rows: [], total: null }; }
   return { ok: true, total: total === null ? null : +total, rows: data.map(function (row) {
-    var o = {}; cols.forEach(function (c, i) { var v = Array.isArray(row) ? row[i] : row[c]; o[c] = v == null ? '' : String(v); }); return o;
+    var o = {};
+    if (Array.isArray(row)) { row.forEach(function (v, i) { if (i >= cols.length) { o['col' + i] = cell(v); } }); }
+    else { Object.keys(row).forEach(function (k) { o[k] = cell(row[k]); }); }
+    cols.forEach(function (c, i) { var v = Array.isArray(row) ? row[i] : row[c]; o[c] = v == null ? '' : String(v); });
+    return o;
   }) };
 };
 TM.clientFromRow = function (o) {
@@ -196,10 +202,12 @@ TM.parseSelfTest = function () {
       '<tr class="task_record"><td>9:15</td><td><a class="task_title">Laundry</a></td><td class="icon"><img src="/static/no_change.png"></td></tr></table></div></div>');
     t('daily blocks', dl.length, 1); t('daily ids', !!dl[0].ids['11111'], true);
     t('daily tasks', dl[0].tasks.map(function (x) { return x.title + ':' + x.state; }), ['Bathing:Completed', 'Meals:Not Completed', 'Laundry:Not Marked']);
-    var pl = TM.parseList(JSON.stringify({ draw: 1, recordsTotal: 2, data: [{ name: '<a href="/clients/5001/">Doe, Jane</a>', home: '(801) 555-1234', mobile: '', city: 'Orem', location: 'Stonebridge South', 'profile-id': '700001' }] }), TM.CLIENT_LIST_COLS);
+    var pl = TM.parseList(JSON.stringify({ draw: 1, recordsTotal: 2, data: [{ name: '<a href="/clients/5001/">Doe, Jane</a>', home: '(801) 555-1234', mobile: '', city: 'Orem', location: 'Stonebridge South', 'profile-id': '700001', branch_x: 'Stonebridge North' }] }), TM.CLIENT_LIST_COLS);
     var cr = TM.clientFromRow(pl.rows[0]);
     t('list', [pl.ok, pl.total, cr.clientId, cr.name, cr.home, cr.city, cr.profileId], [true, 2, '5001', 'Doe, Jane', '801-555-1234', 'Orem', '700001']);
-    t('the old location column is not carried', 'location' in cr, false);
+    t('a list answer keeps every column, even ones we did not ask for', pl.rows[0].branch_x, 'Stonebridge North');
+    var pr = TM.parseList(JSON.stringify({ data: [['a', 'b', 'Stonebridge South', 'z']] }), ['x', 'y']).rows[0];
+    t('plain-list rows keep their extra cells', [pr.x, pr.y, pr.col2, pr.col3], ['a', 'b', 'Stonebridge South', 'z']);
     var pp = TM.parsePolicies(JSON.stringify({ data: { client_rate_policies: [{ id: 'A', name: 'N', base_amount: '79.96' }], caregiver_rate_policies: [], version: 9 } }));
     t('policies', [pp.client.length, pp.version, TM.policySignature(pp.client)], [1, '9', 'A=79.96']);
   } catch (e) { bad.push('parse.js crashed in its self-check: ' + e); }
