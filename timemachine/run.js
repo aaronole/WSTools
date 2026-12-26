@@ -72,7 +72,7 @@ TM.capture = function (io, opts) {
   var DSW = { clients: 2, caregivers: 1, future: 5, past: 4 }, dsTotal = 0;
   chosen.forEach(function (d) { dsTotal += DSW[d.id]; });
   var log = [], fatal = '', consec = 0, requests = 0, failures = 0, stats = {}, full = {}, results = [];
-  var L = { ready: false, clients: [], caregivers: [], byClient: {}, byCg: {} }, W = {};
+  var L = { ready: false, clients: [], caregivers: [], byClient: {}, byCg: {}, loc: { clients: null, caregivers: null }, keyStats: { clients: [], caregivers: [] } }, W = {};
   var CL = {}, SF = {}, TK = {}, TD = {}, R = { ref: '', bill: {}, pay: {}, specific: {}, verified: {}, unverified: {} };
   var cur = { done: 0, share: 0, sum: 1, acc: 0 }, curF = TM.newFlags(), PS = {};
 
@@ -142,15 +142,24 @@ TM.capture = function (io, opts) {
     }
     return next();
   }
+  function locNote(label, d) {
+    if (d) { note('info', label + ' location: found in the list column "' + d.key + '" (' + d.summary + ').'); say(label + ' location column: "' + d.key + '"'); }
+    else { note('warn', label + ' location: no list column holds both Stonebridge North and Stonebridge South, so the Location column is blank.'); say(label + ' location column: NOT FOUND'); }
+  }
   function ensureLists() {
     if (L.ready || stopped()) { return Promise.resolve(); }
     io.progress(0, 'Reading the client and caregiver lists');
     return Promise.all([loadList('clients'), loadList('caregivers')]).then(function (all) {
-      var s1 = {}, s2 = {};
-      L.clients = all[0].map(TM.clientFromRow).filter(function (c) { if (!c.clientId || s1[c.clientId]) { return false; } s1[c.clientId] = 1; L.byClient[c.clientId] = c; return true; });
-      L.caregivers = all[1].map(TM.caregiverFromRow).filter(function (c) { if (!c.caregiverId || s2[c.caregiverId]) { return false; } s2[c.caregiverId] = 1; L.byCg[c.caregiverId] = c; return true; });
+      var s1 = {}, s2 = {}, dc = TM.detectLocation(all[0]), dg = TM.detectLocation(all[1]);
+      L.loc = { clients: dc, caregivers: dg };
+      L.keyStats = { clients: TM.listKeyStats(all[0]), caregivers: TM.listKeyStats(all[1]) };
+      L.clients = all[0].map(function (o) { var c = TM.clientFromRow(o); c.location = dc ? TM.stripHtml(o[dc.key]) : ''; return c; })
+        .filter(function (c) { if (!c.clientId || s1[c.clientId]) { return false; } s1[c.clientId] = 1; L.byClient[c.clientId] = c; return true; });
+      L.caregivers = all[1].map(function (o) { var c = TM.caregiverFromRow(o); c.location = dg ? TM.stripHtml(o[dg.key]) : ''; return c; })
+        .filter(function (c) { if (!c.caregiverId || s2[c.caregiverId]) { return false; } s2[c.caregiverId] = 1; L.byCg[c.caregiverId] = c; return true; });
       L.ready = true;
       note('info', 'Read ' + L.clients.length + ' active clients and ' + L.caregivers.length + ' active caregivers.');
+      locNote('Client', dc); locNote('Caregiver', dg);
       say('lists read: ' + L.clients.length + ' clients, ' + L.caregivers.length + ' caregivers');
     }, function (e) {
       if (e && e.stopped) { return; }
@@ -391,41 +400,46 @@ TM.capture = function (io, opts) {
   }
 
   /* ---------- the four data sets ---------- */
+  /* each client needs two WellSky pages (the profile page for address and email, the care plan page for the date of birth),
+     so a client is ONE item here and the progress counts clients, not pages */
   function doClients(F) {
-    var list = mini ? TM.sample(L.clients, N) : L.clients.slice(), items = [], X = {};
+    var list = mini ? TM.sample(L.clients, N) : L.clients.slice(), X = {};
     full.clients = { pages: L.clients.length, assess: L.clients.length };
-    list.forEach(function (c) { items.push({ k: 'page', id: c.clientId }, { k: 'dob', id: c.clientId }); });
-    return runPhase('Reading client details', items, function (it) {
-      var path = it.k === 'dob' ? '/clients/' + it.id + '/assessment/' : '/clients/' + it.id + '/';
-      return request('extract', path).then(function (r) {
-        if (!r.data) { throw new Error('client ' + it.k + ' page was not understood'); }
-        X[it.id] = X[it.id] || {};
-        if (it.k === 'dob') { X[it.id].dob = r.data.dob || ''; } else { X[it.id].page = r.data; }
-      });
+    return runPhase('Reading client details', list, function (c) {
+      var id = c.clientId, first = null;
+      X[id] = {};
+      return request('extract', '/clients/' + id + '/').then(function (r) {
+        if (!r.data) { throw new Error('client details page was not understood'); }
+        X[id].page = r.data;
+      }).then(null, function (e) { first = e; }).then(function () {
+        return request('extract', '/clients/' + id + '/assessment/').then(function (r) {
+          if (!r.data) { throw new Error('client birth date page was not understood'); }
+          X[id].dob = r.data.dob || '';
+        });
+      }).then(function () { if (first) { throw first; } });
     }, S.parallel, 1).then(function () {
       var rows = list.map(function (c) {
         var x = X[c.clientId] || {}, p = x.page || {}, a = TM.addressParts(p.street || [], p.cityLine || '');
         return { name: c.name, clientId: c.clientId, profileId: c.profileId, street: a.street, street2: a.street2, city: a.city || c.city, state: a.state, zip: a.zip,
-          home: c.home, mobile: c.mobile, work: c.work, email: p.email || '', dob: x.dob ? TM.serialOfMdy(x.dob) : '' };
+          home: c.home, mobile: c.mobile, work: c.work, email: p.email || '', dob: x.dob ? TM.serialOfMdy(x.dob) : '', location: c.location };
       });
       if (!mini) { note('info', 'Clients without a date of birth: ' + rows.filter(function (r) { return r.dob === ''; }).length + '. Clients without a street address: ' + rows.filter(function (r) { return !r.street; }).length + '.'); }
       return { rows: rows };
     });
   }
   function doCaregivers(F) {
-    var list = mini ? TM.sample(L.caregivers, N) : L.caregivers.slice(), items = [], X = {};
+    var list = mini ? TM.sample(L.caregivers, N) : L.caregivers.slice(), X = {};
     full.caregivers = { pages: L.caregivers.length };
-    list.forEach(function (g) { items.push({ id: g.caregiverId }); });
-    return runPhase('Reading caregiver details', items, function (it) {
-      return request('extract', '/caregivers/' + it.id + '/').then(function (r) {
+    return runPhase('Reading caregiver details', list, function (g) {
+      return request('extract', '/caregivers/' + g.caregiverId + '/').then(function (r) {
         if (!r.data) { throw new Error('caregiver page was not understood'); }
-        X[it.id] = r.data;
+        X[g.caregiverId] = r.data;
       });
     }, S.parallel, 1).then(function () {
       var rows = list.map(function (g) {
         var p = X[g.caregiverId] || {}, a = TM.addressParts(p.street || [], p.cityLine || '');
         return { name: g.name, caregiverId: g.caregiverId, profileId: g.profileId, street: a.street, street2: a.street2, city: a.city || g.city, state: a.state, zip: a.zip,
-          mobile: g.mobile, home: g.home, work: g.work, email: g.email || p.email || '' };
+          mobile: g.mobile, home: g.home, work: g.work, email: g.email || p.email || '', location: g.location };
       });
       if (!mini) { note('info', 'Caregivers without a street address: ' + rows.filter(function (r) { return !r.street; }).length + '.'); }
       return { rows: rows };
@@ -494,7 +508,8 @@ TM.capture = function (io, opts) {
   }
 
   function summary() {
-    return { cancelled: io.stopped() && !fatal, fatal: fatal, datasets: results, stats: stats, requests: requests, failures: failures, elapsedMs: Date.now() - t0, full: full, mini: mini };
+    return { cancelled: io.stopped() && !fatal, fatal: fatal, datasets: results, stats: stats, requests: requests, failures: failures, elapsedMs: Date.now() - t0, full: full, mini: mini,
+      loc: L.ready ? L.loc : null, locStats: L.keyStats };
   }
 
   /* the order is the order of importance if WellSky is down: contacts first, then what is coming up, then history */
