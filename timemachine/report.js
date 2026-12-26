@@ -29,6 +29,16 @@ TM.report = function (res) {
     add('  ' + k + ': ' + stats[k].n + ' requests, average ' + Math.round(stats[k].ms / Math.max(1, stats[k].n)) + ' ms, slowest ' + stats[k].max + ' ms');
   });
 
+  if (res.loc) {
+    add('--- the true location column in the client and caregiver lists (the one that holds BOTH Stonebridge North and Stonebridge South)');
+    ['clients', 'caregivers'].forEach(function (k) {
+      var d = res.loc[k], st = (res.locStats && res.locStats[k]) || [], few;
+      if (d) { add('  ' + k + ': list column "' + d.key + '" -> ' + d.summary); return; }
+      few = st.filter(function (s) { return s.distinct >= 2 && s.distinct <= 8; }).map(function (s) { return s.key + ' (' + s.distinct + ' different values)'; });
+      add('  ' + k + ': NOT FOUND. List columns with 2 to 8 different values: ' + (few.join(', ') || '(none)') + '. All columns: ' + st.map(function (s) { return s.key; }).join(', '));
+    });
+  }
+
   if (res.mini) {
     add('--- projected time for a FULL run (these speeds x the real counts from the weekly schedule; an estimate)');
     function line(label, items) {
@@ -52,7 +62,7 @@ TM.report = function (res) {
     add('--- ' + d.label + ': ' + n + ' rows' + (d.partial ? ' (PARTIAL: ' + d.reason + ')' : '') + (sr ? ' | save: ' + saveTxt : ''));
     pieces = cols.map(function (c) { return c.title + ' ' + filled(rows, c.key) + '/' + n; });
     for (i = 0; i < pieces.length; i += 7) { add('  filled: ' + pieces.slice(i, i + 7).join(', ')); }
-    ['status', 'rawStatus', 'billMethod', 'payMethod', 'rateSource', 'state'].forEach(function (k) {
+    ['status', 'rawStatus', 'billMethod', 'payMethod', 'rateSource', 'state', 'location'].forEach(function (k) {
       var has = cols.some(function (c) { return c.key === k; });
       if (has) { chunk = hist(rows, k); if (chunk) { add('  ' + k + ': ' + chunk); } }
     });
@@ -69,8 +79,8 @@ TM.report = function (res) {
       var v = rows.map(function (r) { return r[k]; }).filter(function (x) { return typeof x === 'number'; });
       if (v.length) { add('  ' + k + ': ' + v.length + ' amounts, lowest ' + Math.min.apply(null, v).toFixed(2) + ', highest ' + Math.max.apply(null, v).toFixed(2)); }
     });
-    if (d.id === 'clients') { add('  checks: no phone at all ' + count(rows, function (r) { return !r.home && !r.mobile && !r.work; }) + ', no street ' + count(rows, function (r) { return !r.street; }) + ', no date of birth ' + count(rows, function (r) { return r.dob === undefined || r.dob === ''; })); }
-    if (d.id === 'caregivers') { add('  checks: no mobile ' + count(rows, function (r) { return !r.mobile; }) + ', no email ' + count(rows, function (r) { return !r.email; }) + ', no street ' + count(rows, function (r) { return !r.street; })); }
+    if (d.id === 'clients') { add('  checks: no phone at all ' + count(rows, function (r) { return !r.home && !r.mobile && !r.work; }) + ', no street ' + count(rows, function (r) { return !r.street; }) + ', no date of birth ' + count(rows, function (r) { return r.dob === undefined || r.dob === ''; }) + ', no location ' + count(rows, function (r) { return !r.location; })); }
+    if (d.id === 'caregivers') { add('  checks: no mobile ' + count(rows, function (r) { return !r.mobile; }) + ', no email ' + count(rows, function (r) { return !r.email; }) + ', no street ' + count(rows, function (r) { return !r.street; }) + ', no location ' + count(rows, function (r) { return !r.location; })); }
     if (d.id === 'future') {
       add('  checks: end not after start ' + count(rows, function (r) { return typeof r.end === 'number' && typeof r.start === 'number' && r.end <= r.start; }) +
         ', Scheduled with no caregiver ' + count(rows, function (r) { return r.status === 'Scheduled' && !r.caregiverId; }) +
@@ -97,11 +107,14 @@ TM.reportSelfTest = function () {
   try {
     var rows = [{ name: 'Someone', status: 'Scheduled', rawStatus: 'SCHEDULED', billRate: 79.96, start: 46370.4, end: 46370.45, caregiverId: '9', billMethod: 'Per Visit' }, { name: 'Other', status: 'Open', rawStatus: 'OPEN_SHIFT', start: 46371, end: 46371.1 }];
     var lines = TM.report({ mini: true, datasets: [{ id: 'future', label: 'Future shifts', cols: TM.FUTURE_COLS, rows: rows, partial: false, reason: '', flags: [{ text: 'a flag', n: 2, ex: ['5'] }], saveResult: { ok: true, bytes: 20480 } }],
-      stats: { 'shift form': { n: 2, ms: 2000, max: 1500 } }, full: { future: { tiles: 100, visitForms: 0, taskLogs: 0, shiftForms: 80, lookups: 30 } }, requests: 2, failures: 0, elapsedMs: 5000 });
+      stats: { 'shift form': { n: 2, ms: 2000, max: 1500 } }, full: { future: { tiles: 100, visitForms: 0, taskLogs: 0, shiftForms: 80, lookups: 30 } }, requests: 2, failures: 0, elapsedMs: 5000,
+      loc: { clients: { key: 'community', summary: 'Stonebridge South x3, Stonebridge North x2' }, caregivers: null }, locStats: { clients: [], caregivers: [{ key: 'a', distinct: 3, filled: 9 }, { key: 'b', distinct: 90, filled: 90 }] } });
     var text = lines.join('\n');
     if (text.indexOf('QUICK TEST REPORT') < 0 || text.indexOf('Future shifts: 2 rows') < 0 || text.indexOf('TOTAL: about') < 0 || text.indexOf('flag: a flag (2)') < 0) { bad.push('report.js: the report is missing a section'); }
     if (text.indexOf('save: ok (20 KB)') < 0) { bad.push('report.js: the report does not show the saved file size'); }
     if (text.indexOf('SCHEDULED -> Scheduled x1') < 0) { bad.push('report.js: the report does not compare tile status with the Status column'); }
+    if (text.indexOf('clients: list column "community" -> Stonebridge South x3, Stonebridge North x2') < 0) { bad.push('report.js: the report does not name the location column'); }
+    if (text.indexOf('caregivers: NOT FOUND') < 0 || text.indexOf('a (3 different values)') < 0) { bad.push('report.js: the report does not explain a missing location column'); }
     if (text.indexOf('Someone') >= 0 || text.indexOf('Other') >= 0) { bad.push('report.js: a name leaked into the report'); }
   } catch (e) { bad.push('report.js crashed in its self-check: ' + e); }
   return bad;
