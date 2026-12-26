@@ -4,7 +4,7 @@ var TM_LOADED = [];
 var TM = {};
 TM.SELF = [];
 
-TM.VERSION = '0.5.0';
+TM.VERSION = '0.5.1';
 TM.REQUIRED_FILES = ['core.js', 'bookmarklet.js', 'parse.js', 'csv.js', 'report.js', 'run.js', 'app.js', 'main.js'];
 TM.MIN_BM_VERSION = 2;
 
@@ -49,6 +49,43 @@ TM.sample = function (items, n, keyFn) {
     for (j = 0; j < need; j++) { chosen[rest[Math.min(rest.length - 1, Math.floor(j * step + step / 2))]] = 1; }
   }
   return items.filter(function (x, idx) { return chosen[idx]; });
+};
+
+/* ---------- the true location (Stonebridge North or Stonebridge South), found in the client and caregiver lists ----------
+   WellSky's list answers carry several columns; one of them holds BOTH Stonebridge North and Stonebridge South
+   (a column that says Stonebridge South for everybody is just the company's domain). The tool finds that column itself. */
+TM.listKeys = function (rows) {
+  var seen = {}, out = [];
+  rows.forEach(function (r) { Object.keys(r).forEach(function (k) { if (!seen[k]) { seen[k] = 1; out.push(k); } }); });
+  return out;
+};
+TM.detectLocation = function (rows) {
+  var best = null;
+  TM.listKeys(rows).forEach(function (key) {
+    var shown = {}, counts = {}, order = [], filled = 0, hit = 0, i, v, n;
+    for (i = 0; i < rows.length; i++) {
+      v = TM.stripHtml(rows[i][key]);
+      if (!v) { continue; }
+      filled++;
+      if (!/\bstonebridge\s+(north|south)\b/i.test(v)) { continue; }
+      hit++; n = TM.norm(v);
+      if (!counts[n]) { counts[n] = 0; shown[n] = v; order.push(n); }
+      counts[n]++;
+    }
+    if (order.length >= 2 && hit >= filled * 0.9 && (!best || hit > best.hit)) {
+      best = { key: key, hit: hit, filled: filled,
+        summary: order.sort(function (a, b) { return counts[b] - counts[a]; }).map(function (k) { return shown[k] + ' x' + counts[k]; }).join(', ') };
+    }
+  });
+  return best;
+};
+/* for each column: how many different values it holds (names of columns and counts only, never values) */
+TM.listKeyStats = function (rows) {
+  return TM.listKeys(rows).map(function (key) {
+    var seen = {}, n = 0, f = 0;
+    rows.forEach(function (r) { var v = TM.norm(TM.stripHtml(r[key])); if (v) { f++; if (!seen[v]) { seen[v] = 1; n++; } } });
+    return { key: key, distinct: n, filled: f };
+  });
 };
 
 /* ---------- the 6-week window: previous week, this week, next four (Sunday-Saturday) ---------- */
@@ -235,18 +272,17 @@ TM.addressParts = function (streetLines, cityLine) {
 TM.CLIENT_LIST_COLS = ['name', 'home', 'mobile', 'work', 'location', 'caregivers', 'city', 'primary-manager', 'secondary-manager', 'marketer', 'last-visited', 'family-login', 'community', 'deactivation-reason', 'profile-id'];
 TM.CAREGIVER_LIST_COLS = ['caregiver', 'rating', 'email', 'mobile', 'location', 'home', 'city', 'work', 'job', 'clients', 'eligible-to-rehire', 'deactivation-reason', 'care-manager', 'profile-id', 'careacademy-status'];
 
-/* ---------- the data sets: each one is read, then saved to its own CSV file, before the next one starts ----------
-   (WellSky's "location" list column is the whole company's domain, Stonebridge South for everyone, so it is not saved.) */
+/* ---------- the data sets: each one is read, then saved to its own CSV file, before the next one starts ---------- */
 TM.col = function (key, title, type) { return { key: key, title: title, type: type || 'text' }; };
 TM.CLIENT_COLS = [
   TM.col('name', 'Client'), TM.col('clientId', 'Client ID'), TM.col('profileId', 'Profile ID'), TM.col('street', 'Street'), TM.col('street2', 'Street 2'),
   TM.col('city', 'City'), TM.col('state', 'State'), TM.col('zip', 'ZIP'), TM.col('home', 'Home Phone'), TM.col('mobile', 'Mobile Phone'),
-  TM.col('work', 'Work Phone'), TM.col('email', 'Email'), TM.col('dob', 'Date of Birth', 'date')
+  TM.col('work', 'Work Phone'), TM.col('email', 'Email'), TM.col('dob', 'Date of Birth', 'date'), TM.col('location', 'Location')
 ];
 TM.CAREGIVER_COLS = [
   TM.col('name', 'Caregiver'), TM.col('caregiverId', 'Caregiver ID'), TM.col('profileId', 'Profile ID'), TM.col('street', 'Street'), TM.col('street2', 'Street 2'),
   TM.col('city', 'City'), TM.col('state', 'State'), TM.col('zip', 'ZIP'), TM.col('mobile', 'Mobile Phone'), TM.col('home', 'Home Phone'),
-  TM.col('work', 'Work Phone'), TM.col('email', 'Email')
+  TM.col('work', 'Work Phone'), TM.col('email', 'Email'), TM.col('location', 'Location')
 ];
 TM.FUTURE_COLS = [
   TM.col('week', 'Week Of', 'date'), TM.col('client', 'Client'), TM.col('clientId', 'Client ID'), TM.col('caregiver', 'Caregiver'), TM.col('caregiverId', 'Caregiver ID'),
@@ -266,8 +302,8 @@ TM.PAST_COLS = [
 TM.LOG_COLS = [TM.col('time', 'Time'), TM.col('level', 'Level'), TM.col('msg', 'Message')];
 
 TM.DATASETS = [
-  { id: 'clients', label: 'Clients', file: 'Clients', cols: TM.CLIENT_COLS, about: 'Name, address, phone numbers, email, date of birth' },
-  { id: 'caregivers', label: 'Caregivers', file: 'Caregivers', cols: TM.CAREGIVER_COLS, about: 'Name, address, phone numbers, email' },
+  { id: 'clients', label: 'Clients', file: 'Clients', cols: TM.CLIENT_COLS, about: 'Name, address, phone numbers, email, date of birth, location' },
+  { id: 'caregivers', label: 'Caregivers', file: 'Caregivers', cols: TM.CAREGIVER_COLS, about: 'Name, address, phone numbers, email, location' },
   { id: 'future', label: 'Future shifts', file: 'Future Shifts', cols: TM.FUTURE_COLS, about: 'From now through the end of the 4th week ahead: bill and pay rates, tasks to complete, recurrence' },
   { id: 'past', label: 'Past visits', file: 'Past Visits', cols: TM.PAST_COLS, about: 'Last week and this week so far: status, clock times, rates, completed and not completed tasks' }
 ];
@@ -336,14 +372,27 @@ TM.selfTest = function () {
     t('sample size', [TM.sample(nums, 10).length, TM.sample([1, 2, 3], 10).length], [10, 3]);
     var kinds = ['a', 'a', 'a', 'b', 'a', 'a', 'c', 'a', 'a', 'a', 'a', 'a'], pick = TM.sample(kinds, 5, function (x) { return x; });
     t('sample includes every kind', [pick.length, pick.indexOf('b') >= 0, pick.indexOf('c') >= 0], [5, true, true]);
+    /* the true location: the column with BOTH Stonebridge North and Stonebridge South; a column that is South for everybody is only the domain */
+    var lrows = [
+      { domain: 'Stonebridge South', mix: '<span>Stonebridge North</span>', city: 'Orem', ws: 'Stonebridge South' },
+      { domain: 'Stonebridge South', mix: 'Stonebridge South', city: 'Provo', ws: 'Stonebridge South' },
+      { domain: 'Stonebridge South', mix: 'Stonebridge South', city: '', ws: '' },
+      { domain: 'Stonebridge South', mix: '', city: 'Ogden', ws: 'Stonebridge South' }];
+    var det = TM.detectLocation(lrows);
+    t('finds the column with both locations (and ignores the all-South one)', det && [det.key, det.summary], ['mix', 'Stonebridge South x2, Stonebridge North x1']);
+    t('no mixed column means nothing is found', TM.detectLocation([{ a: 'Stonebridge South' }, { a: 'Stonebridge South' }, { a: '' }]), null);
+    t('a few stray values do not hide the column (90% rule)', (function () { var rs = [], i; for (i = 0; i < 10; i++) { rs.push({ k: i % 2 ? 'Stonebridge North' : 'Stonebridge South' }); } rs.push({ k: 'Utah' }); return TM.detectLocation(rs).key; })(), 'k');
+    t('too many other values mean it is not the location column', TM.detectLocation([{ k: 'Stonebridge North' }, { k: 'Stonebridge South' }, { k: 'x' }, { k: 'y' }, { k: 'z' }]), null);
+    t('column statistics hold counts only', TM.listKeyStats(lrows).filter(function (s) { return s.key === 'mix'; })[0], { key: 'mix', distinct: 2, filled: 3 });
     t('file names', [TM.fileFor(TM.DATASETS[2]), TM.fileFor(TM.DATASETS[0], { mini: true }), TM.fileFor(TM.DATASETS[3], { partial: true }), TM.fileFor(TM.RUNLOG, { check: true })],
       ['WS TimeMachine - Future Shifts.csv', 'WS TimeMachine QUICK TEST - Clients.csv', 'WS TimeMachine - Past Visits (PARTIAL).csv', 'WS TimeMachine - Run Log (CHECK).csv']);
     t('button words', [TM.UI.updateLabel, TM.UI.cancelLabel], ['Update TimeMachine Backup', 'Cancel']);
     t('downloads are spaced out', TM.SETTINGS.downloadGapMs >= 1500, true);
-    var all = TM.CLIENT_COLS.concat(TM.CAREGIVER_COLS, TM.FUTURE_COLS, TM.PAST_COLS).map(function (c) { return c.key; });
-    t('no location or branch column anywhere', all.indexOf('location') < 0 && all.indexOf('branch') < 0, true);
-    t('past visits carry no rate names and no recurrence', TM.PAST_COLS.map(function (c) { return c.key; }).filter(function (k) { return /RateName|recurrence/.test(k); }), []);
-    t('future shifts keep recurrence', TM.FUTURE_COLS.map(function (c) { return c.key; }).indexOf('recurrence') >= 0, true);
+    var keysOf = function (cols) { return cols.map(function (c) { return c.key; }); };
+    t('Location is on Clients and Caregivers only', [keysOf(TM.CLIENT_COLS).indexOf('location') >= 0, keysOf(TM.CAREGIVER_COLS).indexOf('location') >= 0, keysOf(TM.FUTURE_COLS).indexOf('location') >= 0, keysOf(TM.PAST_COLS).indexOf('location') >= 0], [true, true, false, false]);
+    t('there is no Branch column anywhere', keysOf(TM.CLIENT_COLS).concat(keysOf(TM.CAREGIVER_COLS), keysOf(TM.FUTURE_COLS), keysOf(TM.PAST_COLS)).indexOf('branch'), -1);
+    t('past visits carry no rate names and no recurrence', keysOf(TM.PAST_COLS).filter(function (k) { return /RateName|recurrence/.test(k); }), []);
+    t('future shifts keep recurrence', keysOf(TM.FUTURE_COLS).indexOf('recurrence') >= 0, true);
     TM.DATASETS.concat([TM.RUNLOG]).forEach(function (ds) {
       var keys = {};
       if (!ds.cols.length) { bad.push('core.js data set without columns: ' + ds.id); }
