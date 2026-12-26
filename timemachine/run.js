@@ -35,7 +35,8 @@ TM.listPath = function (base, cols, start, len) {
   return base + '?' + q.map(function (p) { return encodeURIComponent(p[0]) + '=' + encodeURIComponent(p[1]); }).join('&');
 };
 TM.ymdhm = function (t) { return '' + t.y + TM.pad2(t.mo) + TM.pad2(t.d) + TM.pad2(t.hh) + TM.pad2(t.mi); };
-TM.WORKED = { COMPLETED: 1, MISSED_CLOCK_OUT: 1, IN_PROGRESS: 1 };
+/* tile classes whose visit might have tasks to read (cancelled visits and plain shifts never do) */
+TM.WORKED = { COMPLETED: 1, MISSED_CLOCK_OUT: 1, MISSED_CLOCK_IN: 1, IN_PROGRESS: 1 };
 
 /* what kind of WellSky request a path is (for the timing report) */
 TM.kindOf = function (path) {
@@ -179,21 +180,21 @@ TM.capture = function (io, opts) {
     return out;
   }
   /* how big a full run of this data set would be (for the quick-test projection) */
-  function countFull(id, tiles) {
+  function countFull(id, tiles, isFuture) {
     var ids = {}, dates = {}, cls = {}, cgs = {}, care = 0, days = {};
     tiles.forEach(function (t) {
       var sid = t.type === 'shift' ? t.id : t.shiftId;
-      if (sid) { ids[sid] = 1; }
-      if (t.type === 'shift' && t.start) { dates[t.start.iso] = 1; }
-      if (t.type === 'shift' && t.clientId) { cls[t.clientId] = 1; }
-      if (t.type === 'shift' && t.cgId) { cgs[t.cgId] = 1; }
+      if (isFuture && sid) { ids[sid] = 1; }
+      if (isFuture && t.type === 'shift' && t.start) { dates[t.start.iso] = 1; }
+      if (isFuture && t.type === 'shift' && t.clientId) { cls[t.clientId] = 1; }
+      if (isFuture && t.type === 'shift' && t.cgId) { cgs[t.cgId] = 1; }
       if (t.type === 'care_log') { care++; if (TM.WORKED[t.rawClass] && t.start) { days[t.clientId + '|' + t.start.iso] = 1; } }
     });
     full[id] = { tiles: tiles.length, visitForms: care, taskLogs: Object.keys(days).length, shiftForms: Object.keys(ids).length,
       lookups: Object.keys(dates).length + Object.keys(cls).length + 2 * Object.keys(cgs).length };
   }
 
-  /* ---------- visit forms, task logs and shift forms (caches shared between the two shift data sets) ---------- */
+  /* ---------- past visits: the visit form (status, clock times, bill and pay) and the task log ---------- */
   function loadCarelogs(tiles) {
     var seen = {}, items = [];
     tiles.forEach(function (t) { if (t.type === 'care_log' && t.carelogId && !seen[t.carelogId] && !CL[t.carelogId]) { seen[t.carelogId] = 1; items.push(t.carelogId); } });
@@ -227,6 +228,8 @@ TM.capture = function (io, opts) {
       });
     }, S.parallel, 1);
   }
+
+  /* ---------- future shifts: the shift form (rates, recurrence, tasks to complete) ---------- */
   function loadShiftForms(tiles) {
     var seen = {}, items = [];
     tiles.forEach(function (t) {
@@ -245,7 +248,7 @@ TM.capture = function (io, opts) {
     }, S.parallel, 3);
   }
 
-  /* ---------- rate amounts for shifts that have no visit form (the rate-policy lookup) ---------- */
+  /* ---------- future shifts: rate amounts from the rate-policy lookup ---------- */
   function plan(t, f, kind) {
     var type = kind === 'bill' ? f.billType : f.payType, custom = TM.customAmount(kind === 'bill' ? f.billCustom : f.payCustom), name = kind === 'bill' ? f.billRateName : f.payRateName;
     if (kind === 'pay' && !t.cgId) { return { mode: 'open' }; }
@@ -319,32 +322,35 @@ TM.capture = function (io, opts) {
 
   /* ---------- one row per tile ---------- */
   function weekSerial(w) { var s = range.start; return TM.excelSerial(s.getFullYear(), s.getMonth() + 1, s.getDate() + 7 * (w + 1), 0, 0, 0); }
-  function shiftRow(t, F) {
+  function shiftRow(t, F, isFuture) {
     var flags = [], row, st, startS, endS, fx, cl, sf, pl, list, pa, iso, src = [], tasks, c, g, co, ts = { Completed: [], 'Not Completed': [], 'Not Marked': [] };
     function fl(text) { flags.push(text); F.add(text, t.shiftId || t.id); }
     c = L.byClient[t.clientId]; g = t.cgId ? L.byCg[t.cgId] : null;
     if (!c) { fl('client is not on the active client list'); }
     startS = TM.serialOfTile(t.start); endS = TM.serialOfTile(t.end);
     fx = TM.fixEndSerial(startS, endS); if (fx.fixed) { F.fixes++; }
-    st = t.start ? TM.statusOf(t.rawClass, t.start.wallMs, nowWall) : { status: 'Unknown', flag: 'tile has no start time' };
-    if (st.flag) { fl(st.flag); }
+    cl = (t.type === 'care_log') ? CL[t.carelogId] : null;
+    /* a visit takes its status straight from the Status box on its visit form; a shift with no visit uses its schedule tile */
+    if (!t.start) { st = { status: 'Unknown', flag: 'tile has no start time' }; }
+    else if (t.type === 'care_log') { st = TM.statusOf(t.rawClass, t.start.wallMs, nowWall, cl ? cl.statusLabel : ''); }
+    else { st = TM.statusOf(t.rawClass, t.start.wallMs, nowWall); }
+    if (st.flag && !(t.type === 'care_log' && !cl)) { fl(st.flag); }
     row = { week: weekSerial(t.week), client: c ? c.name : t.rowName, clientId: t.clientId, caregiver: g ? g.name : t.cgName, caregiverId: t.cgId,
       start: startS, end: fx.serial, status: st.status, rawStatus: t.rawClass, carelogId: t.carelogId, shiftId: t.shiftId };
     if (t.cgId && !g) { fl('caregiver is not on the active caregiver list'); }
-    sf = t.shiftId ? SF[t.shiftId] : null; iso = t.start ? t.start.iso : '';
+    sf = (isFuture && t.shiftId) ? SF[t.shiftId] : null; iso = t.start ? t.start.iso : '';
 
     if (t.type === 'care_log') {
-      cl = CL[t.carelogId];
       if (!cl) { fl('visit details could not be read'); }
       else {
-        if (TM.WORKED[t.rawClass] && cl.dateStart && cl.timeStart) {
-          row.clockIn = TM.serialOfMdy(cl.dateStart, cl.timeStart);
-          if (cl.dateEnd && cl.timeEnd) { co = TM.fixEndSerial(row.clockIn, TM.serialOfMdy(cl.dateEnd, cl.timeEnd)); row.clockOut = co.serial; if (co.fixed) { F.fixes++; } }
+        /* clock times: only a Completed visit has both; an In Progress visit has only a clock in; a Not Complete visit has neither */
+        if ((st.status === 'Completed' || st.status === 'In Progress') && cl.dateStart && cl.timeStart) { row.clockIn = TM.serialOfMdy(cl.dateStart, cl.timeStart); }
+        if (st.status === 'Completed' && row.clockIn !== undefined && cl.dateEnd && cl.timeEnd) {
+          co = TM.fixEndSerial(row.clockIn, TM.serialOfMdy(cl.dateEnd, cl.timeEnd)); row.clockOut = co.serial; if (co.fixed) { F.fixes++; }
         }
         row.billMethod = TM.methodName(cl.billMethod, 'bill'); row.billRate = TM.customAmount(cl.billAmount);
-        row.payMethod = TM.methodName(cl.payMethod, 'pay'); row.payRate = TM.customAmount(cl.payAmount); src.push('Bill and pay: carelog');
+        row.payMethod = TM.methodName(cl.payMethod, 'pay'); row.payRate = TM.customAmount(cl.payAmount); src.push('Bill and pay: visit form');
       }
-      if (sf) { row.billRateName = sf.billRateName; row.payRateName = sf.payRateName; }
       if (TM.WORKED[t.rawClass]) {
         tasks = TK[t.carelogId];
         if (tasks) { tasks.forEach(function (x) { if (x.flag) { fl(x.flag); } (ts[x.state] || (ts[x.state] = [])).push(x.title); }); }
@@ -352,31 +358,34 @@ TM.capture = function (io, opts) {
         else { fl('tasks could not be read'); }
         row.tasksDone = ts.Completed.join('; '); row.tasksNot = ts['Not Completed'].join('; '); row.tasksNotMarked = ts['Not Marked'].join('; ');
       }
-    } else if (!sf) { fl('shift details could not be read'); }
-    else {
-      row.tasksToDo = sf.tasks.join('; ');
-      row.billMethod = TM.methodName(sf.billType, 'bill'); row.payMethod = TM.methodName(sf.payType, 'pay'); row.billRateName = sf.billRateName; row.payRateName = sf.payRateName;
-      pl = plan(t, sf, 'bill');
-      if (pl.mode === 'custom') { row.billRate = pl.amount; src.push('Bill: custom amount on the shift'); }
-      else if (pl.mode === 'none') { src.push('Bill: not billable'); }
-      else if (pl.mode === 'lookup') {
-        list = R.bill[(R.specific[t.clientId] ? t.clientId : R.ref) + '|' + iso];
-        if (!list) { fl('bill rate lookup unavailable for this date'); }
-        else { pa = TM.policyAmount(list, pl.name); row.billRate = pa.amount; if (pa.note) { fl('bill rate: ' + pa.note); } else { src.push('Bill: rate lookup'); } if (R.unverified[t.clientId]) { fl('client rate list was not verified'); } }
-      } else if (pl.mode === 'noname') { fl('bill rate name not found on the shift form'); }
-      pl = plan(t, sf, 'pay');
-      if (pl.mode === 'custom') { row.payRate = pl.amount; src.push('Pay: custom amount on the shift'); }
-      else if (pl.mode === 'none') { src.push('Pay: not payable'); }
-      else if (pl.mode === 'lookup') {
-        list = (PS[t.cgId] && PS[t.cgId].constant) ? PS[t.cgId].constant : R.pay[t.cgId + '|' + iso];
-        if (!list) { fl('pay rate lookup unavailable for this date'); }
-        else { pa = TM.policyAmount(list, pl.name); row.payRate = pa.amount; if (pa.note) { fl('pay rate: ' + pa.note); } else { src.push('Pay: rate lookup'); } }
-      } else if (pl.mode === 'noname') { fl('pay rate name not found on the shift form'); }
+    } else if (isFuture) {
+      if (!sf) { fl('shift details could not be read'); }
+      else {
+        row.tasksToDo = sf.tasks.join('; ');
+        row.billMethod = TM.methodName(sf.billType, 'bill'); row.payMethod = TM.methodName(sf.payType, 'pay'); row.billRateName = sf.billRateName; row.payRateName = sf.payRateName;
+        pl = plan(t, sf, 'bill');
+        if (pl.mode === 'custom') { row.billRate = pl.amount; src.push('Bill: custom amount on the shift'); }
+        else if (pl.mode === 'none') { src.push('Bill: not billable'); }
+        else if (pl.mode === 'lookup') {
+          list = R.bill[(R.specific[t.clientId] ? t.clientId : R.ref) + '|' + iso];
+          if (!list) { fl('bill rate lookup unavailable for this date'); }
+          else { pa = TM.policyAmount(list, pl.name); row.billRate = pa.amount; if (pa.note) { fl('bill rate: ' + pa.note); } else { src.push('Bill: rate lookup'); } if (R.unverified[t.clientId]) { fl('client rate list was not verified'); } }
+        } else if (pl.mode === 'noname') { fl('bill rate name not found on the shift form'); }
+        pl = plan(t, sf, 'pay');
+        if (pl.mode === 'custom') { row.payRate = pl.amount; src.push('Pay: custom amount on the shift'); }
+        else if (pl.mode === 'none') { src.push('Pay: not payable'); }
+        else if (pl.mode === 'lookup') {
+          list = (PS[t.cgId] && PS[t.cgId].constant) ? PS[t.cgId].constant : R.pay[t.cgId + '|' + iso];
+          if (!list) { fl('pay rate lookup unavailable for this date'); }
+          else { pa = TM.policyAmount(list, pl.name); row.payRate = pa.amount; if (pa.note) { fl('pay rate: ' + pa.note); } else { src.push('Pay: rate lookup'); } }
+        } else if (pl.mode === 'noname') { fl('pay rate name not found on the shift form'); }
+      }
     }
     row.rateSource = src.join('; ');
-    if (!t.shiftId) { row.recurrence = 'N/A (no linked shift)'; if (t.type === 'care_log') { fl('visit has no linked shift'); } }
-    else if (sf) { row.recurrence = TM.recurrenceText({ frequency: sf.frequency, interval: sf.interval, until: sf.until, repeatBy: sf.repeatBy, dateMdy: t.start ? TM.mdyOfIso(t.start.iso) : sf.dateMdy }); }
-    else if (t.type === 'care_log') { fl('recurrence unknown (shift details could not be read)'); }
+    if (isFuture) {
+      if (!t.shiftId) { row.recurrence = 'N/A (no linked shift)'; }
+      else if (sf) { row.recurrence = TM.recurrenceText({ frequency: sf.frequency, interval: sf.interval, until: sf.until, repeatBy: sf.repeatBy, dateMdy: t.start ? TM.mdyOfIso(t.start.iso) : sf.dateMdy }); }
+    }
     row.flags = flags.join('; ');
     return row;
   }
@@ -397,7 +406,7 @@ TM.capture = function (io, opts) {
       var rows = list.map(function (c) {
         var x = X[c.clientId] || {}, p = x.page || {}, a = TM.addressParts(p.street || [], p.cityLine || '');
         return { name: c.name, clientId: c.clientId, profileId: c.profileId, street: a.street, street2: a.street2, city: a.city || c.city, state: a.state, zip: a.zip,
-          home: c.home, mobile: c.mobile, work: c.work, email: p.email || '', dob: x.dob ? TM.serialOfMdy(x.dob) : '', location: c.location, branch: TM.branchOf(c.location) };
+          home: c.home, mobile: c.mobile, work: c.work, email: p.email || '', dob: x.dob ? TM.serialOfMdy(x.dob) : '' };
       });
       if (!mini) { note('info', 'Clients without a date of birth: ' + rows.filter(function (r) { return r.dob === ''; }).length + '. Clients without a street address: ' + rows.filter(function (r) { return !r.street; }).length + '.'); }
       return { rows: rows };
@@ -416,22 +425,24 @@ TM.capture = function (io, opts) {
       var rows = list.map(function (g) {
         var p = X[g.caregiverId] || {}, a = TM.addressParts(p.street || [], p.cityLine || '');
         return { name: g.name, caregiverId: g.caregiverId, profileId: g.profileId, street: a.street, street2: a.street2, city: a.city || g.city, state: a.state, zip: a.zip,
-          mobile: g.mobile, home: g.home, work: g.work, email: g.email || p.email || '', location: g.location, branch: TM.branchOf(g.location) };
+          mobile: g.mobile, home: g.home, work: g.work, email: g.email || p.email || '' };
       });
       if (!mini) { note('info', 'Caregivers without a street address: ' + rows.filter(function (r) { return !r.street; }).length + '.'); }
       return { rows: rows };
     });
   }
+  /* future shifts read the shift form and the rate lookup; past visits read only the visit form and the task log */
   function doShifts(F, id, weeks, isFuture) {
     return ensureWeeks(weeks).then(function () {
-      var missing = weeks.filter(function (w) { return !W[w]; }), tiles;
+      var missing = weeks.filter(function (w) { return !W[w]; }), tiles, chain;
       if (stopped()) { return null; }
       if (missing.length) { F.partialReason = 'only ' + (weeks.length - missing.length) + ' of ' + weeks.length + ' weeks of the schedule could be read'; }
       tiles = tilesIn(weeks).filter(function (t) { var fut = !t.start || t.start.wallMs > nowWall; return isFuture ? fut : !fut; });
-      countFull(id, tiles);
+      countFull(id, tiles, isFuture);
       if (mini) { tiles = TM.sample(tiles, N, function (t) { return t.rawClass; }); }
-      return loadCarelogs(tiles).then(function () { return loadDaily(tiles); }).then(function () { return loadShiftForms(tiles); }).then(function () { return ensureRates(tiles); }).then(function () {
-        var rows = tiles.map(function (t) { return shiftRow(t, F); });
+      chain = isFuture ? loadShiftForms(tiles).then(function () { return ensureRates(tiles); }) : loadCarelogs(tiles).then(function () { return loadDaily(tiles); });
+      return chain.then(function () {
+        var rows = tiles.map(function (t) { return shiftRow(t, F, isFuture); });
         rows.sort(function (a, b) { return (a.start - b.start) || (a.client < b.client ? -1 : (a.client > b.client ? 1 : 0)) || (a.caregiver < b.caregiver ? -1 : 1); });
         return { rows: rows };
       });
@@ -453,7 +464,7 @@ TM.capture = function (io, opts) {
   function runDataset(ds, i) {
     var F = TM.newFlags(), p;
     curF = F; PS = {};
-    cur = { done: cur.done, share: DSW[ds.id] / dsTotal, sum: (ds.id === 'clients' || ds.id === 'caregivers') ? 1 : 8, acc: 0 };
+    cur = { done: cur.done, share: DSW[ds.id] / dsTotal, sum: (ds.id === 'clients' || ds.id === 'caregivers') ? 1 : (ds.id === 'past' ? 4 : 8), acc: 0 };
     if (io.dataset) { io.dataset(ds.label, i + 1, chosen.length); }
     say('starting ' + ds.label);
     if (ds.id === 'clients') { p = doClients(F); }
@@ -477,7 +488,7 @@ TM.capture = function (io, opts) {
     head.push({ time: '', level: 'info', msg: 'Schedule range ' + range.startMdy + ' - ' + range.endMdy + ' (previous week, this week, next 4 weeks)' });
     results.forEach(function (r) { head.push({ time: '', level: r.partial ? 'warn' : 'info', msg: r.label + ': ' + r.rows.length + ' rows' + (r.partial ? ' (PARTIAL: ' + r.reason + ')' : '') }); });
     head.push({ time: '', level: 'info', msg: 'Requests to WellSky: ' + requests + ' (' + failures + ' failed)' });
-    head.push({ time: '', level: 'info', msg: 'Task icons: check = Completed, X = Not Completed, dash = Not Marked' });
+    head.push({ time: '', level: 'info', msg: 'Past visit status is WellSky\'s own status from the visit form. Task icons: check = Completed, X = Not Completed, dash = Not Marked' });
     head.push({ time: '', level: 'info', msg: 'PRIVACY: the other WS TimeMachine files contain client and caregiver information (PHI). Keep them on this computer; never email, upload, or commit them.' });
     return head.concat(log.map(function (e) { return { time: TM.formatDuration(e.time), level: e.level, msg: e.msg }; }));
   }
