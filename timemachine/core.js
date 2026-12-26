@@ -4,7 +4,7 @@ var TM_LOADED = [];
 var TM = {};
 TM.SELF = [];
 
-TM.VERSION = '0.4.1';
+TM.VERSION = '0.5.0';
 TM.REQUIRED_FILES = ['core.js', 'bookmarklet.js', 'parse.js', 'csv.js', 'report.js', 'run.js', 'app.js', 'main.js'];
 TM.MIN_BM_VERSION = 2;
 
@@ -16,7 +16,7 @@ TM.SETTINGS = {
   timeoutMs: 90000,
   retries: 2,
   maxFailsInARow: 30,
-  miniCount: 5,         /* quick test: about this many of each kind */
+  miniCount: 10,         /* quick test: about this many of each kind */
   downloadGapMs: 2500,   /* Safari can drop a download that follows another one too quickly, so downloads are spaced out */
   filePrefix: 'WS TimeMachine'
 };
@@ -33,16 +33,6 @@ TM.uniq = function (a) { var seen = {}, out = []; a.forEach(function (x) { var k
 TM.fmtNum = function (n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); };
 TM.formatDuration = function (ms) { var s = Math.round(ms / 1000), m = Math.floor(s / 60); return m < 1 ? s + ' s' : m + ' min ' + (s % 60) + ' s'; };
 TM.DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-/* WellSky's "Location" already holds the branch name (for example "Stonebridge South"), so the Branch column
-   follows it; anything else is shown exactly as WellSky has it. */
-TM.branchOf = function (loc) {
-  var l = String(loc || '').replace(/\s+/g, ' ').trim();
-  if (!l) { return ''; }
-  if (/\bnorth\b/i.test(l)) { return 'Stonebridge North'; }
-  if (/\bsouth\b/i.test(l)) { return 'Stonebridge South'; }
-  return l;
-};
 
 /* a spread-out sample of n items; when keyFn is given, one item of each kind comes first (so a quick test sees every status) */
 TM.sample = function (items, n, keyFn) {
@@ -131,9 +121,23 @@ TM.fixEndSerial = function (startSerial, endSerial) {
   return { serial: endSerial, fixed: false };
 };
 
-/* ---------- status (Aaron's rules: past = start time has passed) ---------- */
+/* ---------- status ----------
+   A visit (care log) takes its status from WellSky's own Status box on the visit form, word for word
+   (Complete, Not Complete, In Progress, Cancelled ...). Only a shift with no visit (scheduled, open,
+   cancelled) falls back to the colour class of its tile on the schedule. */
+TM.statusFromLabel = function (label) {
+  var t = String(label == null ? '' : label).replace(/\s+/g, ' ').trim(), n = t.toLowerCase(), m;
+  if (!t) { return ''; }
+  if (/^not\s*complete/.test(n)) { return 'Not Complete'; }
+  if (/^complete/.test(n)) { return 'Completed'; }
+  if (/in\s*progress/.test(n)) { return 'In Progress'; }
+  m = /^cancel\w*\s+by\s+(\w+)/.exec(n);
+  if (m) { return 'Cancelled by ' + m[1].charAt(0).toUpperCase() + m[1].slice(1); }
+  if (/^cancel/.test(n)) { return 'Cancelled'; }
+  return t;
+};
 TM.STATUS_OF_CLASS = {
-  COMPLETED: 'Completed', MISSED_CLOCK_IN: 'Incomplete', MISSED_CLOCK_OUT: 'In Progress', IN_PROGRESS: 'In Progress',
+  COMPLETED: 'Completed', MISSED_CLOCK_IN: 'Not Complete', MISSED_CLOCK_OUT: 'In Progress', IN_PROGRESS: 'In Progress',
   SCHEDULED: 'Scheduled', OPEN_SHIFT: 'Open', CANCELLED_BY_CLIENT: 'Cancelled by Client',
   CANCELLED_BY_CAREGIVER: 'Cancelled by Caregiver', CANCELLED_BY_OFFICE: 'Cancelled by Office'
 };
@@ -142,16 +146,18 @@ TM.tileClass = function (classList) {
   for (i = 0; i < names.length; i++) { if (TM.STATUS_OF_CLASS.hasOwnProperty(names[i])) { return names[i]; } }
   return '';
 };
-/* startWallMs / nowWallMs are both wall-clock (see parseTileTime and nowWallMs) */
-TM.statusOf = function (rawClass, startWallMs, nowWallMs) {
-  var past = startWallMs <= nowWallMs, st = TM.STATUS_OF_CLASS[rawClass];
-  if (!st) { return { status: 'Unknown', flag: 'unknown WellSky status "' + rawClass + '"' }; }
-  if (rawClass === 'SCHEDULED' && past) { return { status: 'Incomplete', flag: 'still SCHEDULED after its start time (no clock in)' }; }
-  if (rawClass === 'OPEN_SHIFT' && past) { return { status: 'Open', flag: 'open shift whose start has passed' }; }
-  if ((rawClass === 'COMPLETED' || rawClass === 'MISSED_CLOCK_IN' || rawClass === 'MISSED_CLOCK_OUT' || rawClass === 'IN_PROGRESS') && !past) {
-    return { status: st, flag: 'visit status on a shift that has not started yet' };
+/* startWallMs / nowWallMs are both wall-clock (see parseTileTime and nowWallMs).
+   formLabel = the text of the visit form's Status box, when there is a visit form. */
+TM.statusOf = function (rawClass, startWallMs, nowWallMs, formLabel) {
+  var past = startWallMs <= nowWallMs, st = TM.STATUS_OF_CLASS[rawClass], fromForm = TM.statusFromLabel(formLabel);
+  if (fromForm) { return { status: fromForm, flag: '', source: 'form' }; }
+  if (!st) { return { status: 'Unknown', flag: 'unknown WellSky status "' + rawClass + '"', source: 'tile' }; }
+  if (rawClass === 'SCHEDULED' && past) { return { status: 'Not Complete', flag: 'still SCHEDULED after its start time (no clock in)', source: 'tile' }; }
+  if (rawClass === 'OPEN_SHIFT' && past) { return { status: 'Open', flag: 'open shift whose start has passed', source: 'tile' }; }
+  if (formLabel !== undefined && /^(COMPLETED|MISSED_CLOCK_IN|MISSED_CLOCK_OUT|IN_PROGRESS)$/.test(rawClass)) {
+    return { status: st, flag: 'status taken from the schedule tile (the visit form had no status)', source: 'tile' };
   }
-  return { status: st, flag: '' };
+  return { status: st, flag: '', source: 'tile' };
 };
 
 /* ---------- rates ---------- */
@@ -180,7 +186,7 @@ TM.customAmount = function (v) {
   return a > 0 ? a : '';
 };
 
-/* ---------- recurrence text (from the shift form) ---------- */
+/* ---------- recurrence text (from the shift form; future shifts only) ---------- */
 TM.recurrenceText = function (f) {
   var freq = String(f.frequency == null ? '' : f.frequency), n = parseInt(f.interval, 10) || 1;
   var until = f.until ? ' until ' + f.until : '';
@@ -229,17 +235,18 @@ TM.addressParts = function (streetLines, cityLine) {
 TM.CLIENT_LIST_COLS = ['name', 'home', 'mobile', 'work', 'location', 'caregivers', 'city', 'primary-manager', 'secondary-manager', 'marketer', 'last-visited', 'family-login', 'community', 'deactivation-reason', 'profile-id'];
 TM.CAREGIVER_LIST_COLS = ['caregiver', 'rating', 'email', 'mobile', 'location', 'home', 'city', 'work', 'job', 'clients', 'eligible-to-rehire', 'deactivation-reason', 'care-manager', 'profile-id', 'careacademy-status'];
 
-/* ---------- the data sets: each one is read, then saved to its own CSV file, before the next one starts ---------- */
+/* ---------- the data sets: each one is read, then saved to its own CSV file, before the next one starts ----------
+   (WellSky's "location" list column is the whole company's domain, Stonebridge South for everyone, so it is not saved.) */
 TM.col = function (key, title, type) { return { key: key, title: title, type: type || 'text' }; };
 TM.CLIENT_COLS = [
   TM.col('name', 'Client'), TM.col('clientId', 'Client ID'), TM.col('profileId', 'Profile ID'), TM.col('street', 'Street'), TM.col('street2', 'Street 2'),
   TM.col('city', 'City'), TM.col('state', 'State'), TM.col('zip', 'ZIP'), TM.col('home', 'Home Phone'), TM.col('mobile', 'Mobile Phone'),
-  TM.col('work', 'Work Phone'), TM.col('email', 'Email'), TM.col('dob', 'Date of Birth', 'date'), TM.col('location', 'Location'), TM.col('branch', 'Branch')
+  TM.col('work', 'Work Phone'), TM.col('email', 'Email'), TM.col('dob', 'Date of Birth', 'date')
 ];
 TM.CAREGIVER_COLS = [
   TM.col('name', 'Caregiver'), TM.col('caregiverId', 'Caregiver ID'), TM.col('profileId', 'Profile ID'), TM.col('street', 'Street'), TM.col('street2', 'Street 2'),
   TM.col('city', 'City'), TM.col('state', 'State'), TM.col('zip', 'ZIP'), TM.col('mobile', 'Mobile Phone'), TM.col('home', 'Home Phone'),
-  TM.col('work', 'Work Phone'), TM.col('email', 'Email'), TM.col('location', 'Location'), TM.col('branch', 'Branch')
+  TM.col('work', 'Work Phone'), TM.col('email', 'Email')
 ];
 TM.FUTURE_COLS = [
   TM.col('week', 'Week Of', 'date'), TM.col('client', 'Client'), TM.col('clientId', 'Client ID'), TM.col('caregiver', 'Caregiver'), TM.col('caregiverId', 'Caregiver ID'),
@@ -252,9 +259,9 @@ TM.PAST_COLS = [
   TM.col('week', 'Week Of', 'date'), TM.col('client', 'Client'), TM.col('clientId', 'Client ID'), TM.col('caregiver', 'Caregiver'), TM.col('caregiverId', 'Caregiver ID'),
   TM.col('start', 'Start', 'datetime'), TM.col('end', 'End', 'datetime'), TM.col('clockIn', 'Clock In', 'datetime'), TM.col('clockOut', 'Clock Out', 'datetime'),
   TM.col('status', 'Status'), TM.col('rawStatus', 'WellSky Status'), TM.col('billMethod', 'Bill Method'), TM.col('billRate', 'Bill Rate', 'money'),
-  TM.col('billRateName', 'Bill Rate Name'), TM.col('payMethod', 'Pay Method'), TM.col('payRate', 'Pay Rate', 'money'), TM.col('payRateName', 'Pay Rate Name'),
-  TM.col('rateSource', 'Rate Source'), TM.col('tasksDone', 'Tasks Completed'), TM.col('tasksNot', 'Tasks Not Completed'), TM.col('tasksNotMarked', 'Tasks Not Marked'),
-  TM.col('recurrence', 'Recurrence'), TM.col('carelogId', 'Carelog ID'), TM.col('shiftId', 'Shift ID'), TM.col('flags', 'Flags')
+  TM.col('payMethod', 'Pay Method'), TM.col('payRate', 'Pay Rate', 'money'), TM.col('rateSource', 'Rate Source'),
+  TM.col('tasksDone', 'Tasks Completed'), TM.col('tasksNot', 'Tasks Not Completed'), TM.col('tasksNotMarked', 'Tasks Not Marked'),
+  TM.col('carelogId', 'Carelog ID'), TM.col('shiftId', 'Shift ID'), TM.col('flags', 'Flags')
 ];
 TM.LOG_COLS = [TM.col('time', 'Time'), TM.col('level', 'Level'), TM.col('msg', 'Message')];
 
@@ -262,7 +269,7 @@ TM.DATASETS = [
   { id: 'clients', label: 'Clients', file: 'Clients', cols: TM.CLIENT_COLS, about: 'Name, address, phone numbers, email, date of birth' },
   { id: 'caregivers', label: 'Caregivers', file: 'Caregivers', cols: TM.CAREGIVER_COLS, about: 'Name, address, phone numbers, email' },
   { id: 'future', label: 'Future shifts', file: 'Future Shifts', cols: TM.FUTURE_COLS, about: 'From now through the end of the 4th week ahead: bill and pay rates, tasks to complete, recurrence' },
-  { id: 'past', label: 'Past visits', file: 'Past Visits', cols: TM.PAST_COLS, about: 'Last week and this week so far: clock times, rates, completed and not completed tasks' }
+  { id: 'past', label: 'Past visits', file: 'Past Visits', cols: TM.PAST_COLS, about: 'Last week and this week so far: status, clock times, rates, completed and not completed tasks' }
 ];
 TM.RUNLOG = { id: 'runlog', label: 'Run Log', file: 'Run Log', cols: TM.LOG_COLS };
 TM.fileFor = function (ds, o) {
@@ -298,11 +305,18 @@ TM.selfTest = function () {
     t('two days later left alone', TM.fixEndSerial(s1, 46372).fixed, false);
     t('blank end left alone', TM.fixEndSerial(s1, ''), { serial: '', fixed: false });
     t('midnight end from carelog text', TM.fixEndSerial(TM.serialOfMdy('12/21/2026', '11:35 PM'), TM.serialOfMdy('12/22/2026', '12:00:00 AM')), { serial: 46377 + 86399 / 86400, fixed: true });
-    var now = Date.UTC(2026, 11, 24, 17, 0, 0);
-    t('status rules', [TM.statusOf('COMPLETED', now - 3600000, now).status, TM.statusOf('MISSED_CLOCK_IN', now - 3600000, now).status, TM.statusOf('MISSED_CLOCK_OUT', now - 3600000, now).status,
-      TM.statusOf('SCHEDULED', now - 3600000, now).status, TM.statusOf('OPEN_SHIFT', now + 3600000, now).status, TM.statusOf('CANCELLED_BY_OFFICE', now - 3600000, now).status, TM.statusOf('WHATEVER', now, now).status],
-      ['Completed', 'Incomplete', 'In Progress', 'Incomplete', 'Open', 'Cancelled by Office', 'Unknown']);
-    t('status scheduled future', TM.statusOf('SCHEDULED', now + 3600000, now), { status: 'Scheduled', flag: '' });
+    var now = Date.UTC(2026, 11, 24, 17, 0, 0), before = now - 3600000, after = now + 3600000;
+    t('status words from the visit form', [TM.statusFromLabel('Not Complete'), TM.statusFromLabel('  not  complete '), TM.statusFromLabel('Complete'), TM.statusFromLabel('In Progress'),
+      TM.statusFromLabel('Cancelled by Client'), TM.statusFromLabel('cancelled by office'), TM.statusFromLabel(''), TM.statusFromLabel('Something New')],
+      ['Not Complete', 'Not Complete', 'Completed', 'In Progress', 'Cancelled by Client', 'Cancelled by Office', '', 'Something New']);
+    t('the visit form decides, whatever the tile class says', [TM.statusOf('MISSED_CLOCK_OUT', before, now, 'Not Complete').status, TM.statusOf('MISSED_CLOCK_OUT', before, now, 'In Progress').status,
+      TM.statusOf('COMPLETED', before, now, 'Not Complete').status, TM.statusOf('IN_PROGRESS', before, now, 'Complete').status], ['Not Complete', 'In Progress', 'Not Complete', 'Completed']);
+    t('form status needs no flag', TM.statusOf('MISSED_CLOCK_OUT', before, now, 'Not Complete'), { status: 'Not Complete', flag: '', source: 'form' });
+    t('visit with no form status falls back to the tile and says so', TM.statusOf('MISSED_CLOCK_OUT', before, now, '').flag.indexOf('taken from the schedule tile') > 0, true);
+    t('shift tiles (no visit form asked)', [TM.statusOf('SCHEDULED', after, now).status, TM.statusOf('SCHEDULED', before, now).status, TM.statusOf('OPEN_SHIFT', after, now).status,
+      TM.statusOf('CANCELLED_BY_OFFICE', before, now).status, TM.statusOf('MISSED_CLOCK_IN', before, now).status, TM.statusOf('WHATEVER', now, now).status],
+      ['Scheduled', 'Not Complete', 'Open', 'Cancelled by Office', 'Not Complete', 'Unknown']);
+    t('a shift that never started is flagged', TM.statusOf('SCHEDULED', before, now).flag.indexOf('still SCHEDULED') === 0, true);
     t('tile class', TM.tileClass('_event SCHEDULED extra'), 'SCHEDULED');
     t('method', [TM.methodName('2', 'bill'), TM.methodName('4', 'bill'), TM.methodName('4', 'pay')], ['Per Visit', 'Not Billable', 'Not Payable']);
     var txt = 'Bill Method: Per Visit Bill Rate: MCAID - T1021 HHA Bill Amount: $0.00 Pay Method: Hourly Pay Rate: Caregiver Hourly Pay Amount: $0.00';
@@ -317,7 +331,6 @@ TM.selfTest = function () {
     t('phone', [TM.phone('8015551234'), TM.phone('(801) 555-1234'), TM.phone('<a href="#">1-801-555-1234</a>'), TM.phone('801-555-1234 x5'), TM.phone('')], ['801-555-1234', '801-555-1234', '801-555-1234', '801-555-1234 x5', '']);
     t('city line', [TM.parseCityLine('Orem, UT 84057'), TM.parseCityLine('Salt Lake City, ut 84101-1234').zip], [{ city: 'Orem', state: 'UT', zip: '84057' }, '84101-1234']);
     t('address', TM.addressParts(['123 N Main St', 'Apt 4'], 'Orem, UT 84057'), { street: '123 N Main St', street2: 'Apt 4', city: 'Orem', state: 'UT', zip: '84057' });
-    t('branch follows the location', [TM.branchOf('Stonebridge South'), TM.branchOf(' stonebridge  north '), TM.branchOf('Utah County'), TM.branchOf('')], ['Stonebridge South', 'Stonebridge North', 'Utah County', '']);
     t('mdy of iso and number format', [TM.mdyOfIso('2027-01-05'), TM.fmtNum(6329)], ['01/05/2027', '6,329']);
     var nums = []; for (var q = 1; q <= 30; q++) { nums.push(q); }
     t('sample size', [TM.sample(nums, 10).length, TM.sample([1, 2, 3], 10).length], [10, 3]);
@@ -327,6 +340,10 @@ TM.selfTest = function () {
       ['WS TimeMachine - Future Shifts.csv', 'WS TimeMachine QUICK TEST - Clients.csv', 'WS TimeMachine - Past Visits (PARTIAL).csv', 'WS TimeMachine - Run Log (CHECK).csv']);
     t('button words', [TM.UI.updateLabel, TM.UI.cancelLabel], ['Update TimeMachine Backup', 'Cancel']);
     t('downloads are spaced out', TM.SETTINGS.downloadGapMs >= 1500, true);
+    var all = TM.CLIENT_COLS.concat(TM.CAREGIVER_COLS, TM.FUTURE_COLS, TM.PAST_COLS).map(function (c) { return c.key; });
+    t('no location or branch column anywhere', all.indexOf('location') < 0 && all.indexOf('branch') < 0, true);
+    t('past visits carry no rate names and no recurrence', TM.PAST_COLS.map(function (c) { return c.key; }).filter(function (k) { return /RateName|recurrence/.test(k); }), []);
+    t('future shifts keep recurrence', TM.FUTURE_COLS.map(function (c) { return c.key; }).indexOf('recurrence') >= 0, true);
     TM.DATASETS.concat([TM.RUNLOG]).forEach(function (ds) {
       var keys = {};
       if (!ds.cols.length) { bad.push('core.js data set without columns: ' + ds.id); }
