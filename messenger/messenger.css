@@ -39,7 +39,6 @@ textarea.msg-text {
 .field-inline { flex-direction: row; align-items: center; gap: 8px; }
 .inbox-tools input[type="date"] { min-width: 0; width: 148px; padding: 6px 10px; font-size: 14px; }
 .inbox-tools .btn { padding: 8px 16px; }
-.session-bad { color: var(--bad); font-weight: 600; }
 
 /* One slim line for status, session check, and loading progress */
 .inbox-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; }
