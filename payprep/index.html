@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PayPrep</title>
+  <meta name="theme-color" content="#1C5063">
+  <link rel="icon" type="image/png" href="../favicon.png">
+  <link rel="apple-touch-icon" href="../favicon.png">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="payprep.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <img src="../favicon.png" alt="" class="brand-logo">
+        <div>
+          <h1>PayPrep</h1>
+          <p class="brand-sub">Pre-payroll check</p>
+        </div>
+      </div>
+      <button type="button" id="closeBtn" class="btn btn-on-dark hidden">Close &#x2715;</button>
+    </header>
+    <main class="content">
+      <!-- ===== Standalone page (GitHub Pages) ===== -->
+      <section id="setupView" class="card">
+        <h2>Run it from WellSky</h2>
+        <ol class="steps">
+          <li>
+            Drag this button to your bookmarks / favorites bar:
+            <div class="bookmarklet-row">
+              <a id="bookmarklet" class="bookmarklet" href="#" title="Drag me to your bookmarks bar">
+                <img src="../favicon.png" alt="">
+                <span>PayPrep</span>
+              </a>
+            </div>
+          </li>
+          <li>Log in to WellSky, then click the bookmark from any WellSky page.</li>
+          <li>Confirm the date range and click <strong>Run Report</strong>.</li>
+        </ol>
+        <p class="hint">
+          Can't drag it?
+          <button type="button" id="copyBookmarklet" class="link-btn">Copy the bookmarklet code</button>,
+          bookmark any page, then replace that bookmark's address with the copied code.
+        </p>
+        <p class="hint status-line" id="copyStatus" aria-live="polite"></p>
+      </section>
+      <!-- ===== Embedded mode (opened by the bookmarklet inside WellSky) ===== -->
+      <section id="runView" class="card hidden">
+        <div class="run-grid">
+          <div class="date-row">
+            <label class="field">From
+              <input type="date" id="fromDate" required>
+            </label>
+            <label class="field">To
+              <input type="date" id="toDate" required>
+            </label>
+          </div>
+          <button type="button" id="runBtn" class="btn btn-primary btn-lg" disabled>Run Report</button>
+        </div>
+        <div id="progressWrap" class="progress-wrap hidden">
+          <div class="progress"><div id="progressBar" class="progress-bar"></div></div>
+          <p id="progressText" class="progress-text" aria-live="polite"></p>
+        </div>
+        <p id="runStatus" class="hint status-line" aria-live="polite">Connecting to WellSky...</p>
+      </section>
+      <!-- ===== Report ===== -->
+      <section id="reportView" class="hidden">
+        <div class="report-head card">
+          <div>
+            <h2 id="reportTitle">Report</h2>
+            <p id="reportSummary" class="hint"></p>
+          </div>
+        </div>
+        <div id="warnings" class="warnings hidden"></div>
+        <div class="tabs" role="tablist" aria-label="Report sections">
+          <button type="button" role="tab" class="tab active" data-tab="incomplete">Incomplete <span class="count" id="count-incomplete">0</span></button>
+          <button type="button" role="tab" class="tab" data-tab="pay">Missing Pay <span class="count" id="count-pay">0</span></button>
+          <button type="button" role="tab" class="tab" data-tab="long">Long Shifts <span class="count" id="count-long">0</span></button>
+          <button type="button" role="tab" class="tab" data-tab="overlap">Overlaps <span class="count" id="count-overlap">0</span></button>
+          <button type="button" role="tab" class="tab" data-tab="ot">Overtime <span class="count" id="count-ot">0</span></button>
+        </div>
+        <div class="card panel" id="panel-incomplete" role="tabpanel">
+          <p class="hint">Carelogs missing a clock-in or clock-out, or that WellSky is still calculating pay for.</p>
+          <div class="table-wrap" id="table-incomplete"></div>
+        </div>
+        <div class="card panel hidden" id="panel-pay" role="tabpanel">
+          <p class="hint">Carelogs with a blank or $0 pay rate, or $0 total pay. Not-payable and cancelled carelogs are skipped.</p>
+          <div class="table-wrap" id="table-pay"></div>
+        </div>
+        <div class="card panel hidden" id="panel-long" role="tabpanel">
+          <p class="hint" id="hint-long"></p>
+          <div class="table-wrap" id="table-long"></div>
+        </div>
+        <div class="card panel hidden" id="panel-overlap" role="tabpanel">
+          <p class="hint" id="hint-overlap"></p>
+          <div class="table-wrap" id="table-overlap"></div>
+        </div>
+        <div class="card panel hidden" id="panel-ot" role="tabpanel">
+          <p class="hint">Caregivers with overtime or double overtime in this range, as WellSky calculated it.</p>
+          <div class="table-wrap" id="table-ot"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
