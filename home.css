@@ -1,31 +1,75 @@
 /* WSTools home page - extras on top of the shared style.css */
-/* ---------- Groups ---------- */
-.tool-groups { display: flex; flex-direction: column; gap: 28px; }
+
+/* ---------- Collapsible sections ---------- */
+.tool-groups { display: flex; flex-direction: column; gap: 12px; }
 .tool-groups > .hint { margin: 0; }
-.tool-group { display: flex; flex-direction: column; gap: 12px; }
-.group-head { padding: 0 4px; }
-.group-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
-.group-title h2 { margin: 0; font-size: 22px; color: var(--accent-text); }
+.tool-group {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.group-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 20px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background .15s;
+}
+.group-summary::-webkit-details-marker { display: none; }
+.group-summary::marker { content: ''; }
+.group-summary:hover { background: var(--accent-soft); }
+.group-summary:focus-visible { outline: 3px solid var(--brand-300); outline-offset: -3px; }
+.tool-group[open] > .group-summary { border-bottom: 1px solid var(--border); }
+.group-text { flex: 1 1 auto; min-width: 0; }
+.group-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.group-title { margin: 0; font-size: 20px; color: var(--accent-text); }
 .group-count {
-  font-size: 12.5px;
-  font-weight: 700;
   padding: 2px 10px;
   border-radius: 999px;
-  background: var(--brand-100, #DCE9EE);
-  color: var(--brand-700, #184757);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
 }
-.group-blurb { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
-@media (prefers-color-scheme: dark) {
-  .group-count { background: var(--brand-800, #143C4B); color: var(--brand-100, #DCE9EE); }
+.group-summary:hover .group-count { background: var(--surface); }
+.group-blurb { display: block; margin-top: 3px; color: var(--muted); font-size: 13.5px; }
+.group-chevron {
+  flex: none;
+  width: 34px; height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--accent-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform .2s ease;
 }
-/* ---------- Tool cards ---------- */
+.group-chevron::before {
+  content: '';
+  width: 8px; height: 8px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+}
+.tool-group[open] .group-chevron { transform: rotate(180deg); }
+.group-body { padding: 16px; background: var(--surface-2); }
+
+/* ---------- Tool tiles ---------- */
 .tool-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   gap: 16px;
   align-items: stretch;
 }
-.tool-card { display: flex; flex-direction: column; gap: 14px; }
+.tool-card { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .tool-head { display: flex; align-items: center; gap: 12px; }
 .tool-icon {
   width: 48px; height: 48px;
@@ -36,14 +80,28 @@
   box-shadow: 0 1px 3px rgba(15, 46, 57, .1);
   flex: none;
 }
-.tool-head h3 { margin: 0; font-size: 18px; }
+.tool-head h3 { margin: 0; font-size: 17px; color: var(--accent-text); }
 .tool-tagline { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; }
+/* The points grow to fill spare height, so every tile's install area sits at the bottom. */
 .tool-points { margin: 0; padding-left: 20px; flex: 1 1 auto; }
 .tool-points li { margin: 5px 0; }
-.tool-install { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.tool-install .bookmarklet-row { margin: 0; }
+
+/* Install area: draggable button on its own line, then the action buttons underneath. */
+.tool-install { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.tool-install .bookmarklet-row { margin: 0; max-width: 100%; }
 .tool-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .tool-card .status-line { margin: 0; }
 .bookmarklet[aria-disabled="true"] { opacity: .6; cursor: progress; filter: none; }
+
+/* ---------- Other home-page bits ---------- */
 .plain-list { margin: 0; padding-left: 20px; }
 .plain-list li { margin: 8px 0; }
+
+@media (max-width: 640px) {
+  .group-summary { padding: 14px 16px; }
+  .group-body { padding: 12px; }
+  .group-title { font-size: 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .group-chevron, .group-summary { transition: none; }
+}
