@@ -1,173 +1,50 @@
-/* WSTools home page - lists the tools and gives each one a draggable bookmark.
-   To add a tool: create a folder with its own index.html (it must contain the standard
-   #bookmarklet install button), then add one entry to TOOLS below. */
-(function () {
-  'use strict';
-  var TOOLS = [
-   { id: 'timemachine',
-      name: 'WS TimeMachine',
-      tagline: 'Back up the schedule, clients and caregivers to one Excel file.',
-      path: 'timemachine/',
-      points: ['Reads only. Never changes WellSky', 'Updates one file: WS TimeMachine.xlsx', 'Previous week, this week and the next 4 weeks']
-    },
-   {
-      id: 'auth',
-      name: 'SB Auth Review',
-      tagline: 'Pre-billing authorization check',
-      path: 'auth/',
-      points: [
-        'Finds carelogs with RN, missing, out-of-range, or partial-unit auth problems.',
-        'Can apply the fixes in WellSky after you review and confirm them.',
-        'Run it before billing each week.'
-      ]
-    },
-    {
-      id: 'messenger',
-      name: 'WS Messenger',
-      tagline: 'Caregiver texting through WellSky',
-      path: 'messenger/',
-      points: [
-        'One inbox for every caregiver\u2019s texts, refreshed automatically.',
-        'Text one caregiver, or a group filtered by area, RN, or client.',
-        'Every message lists the scheduling team in Reply To.'
-      ]
-    },
-    {
-      id: 'mockup',
-      name: 'MockUp',
-      tagline: 'An OpenShift tool',
-      path: 'mockup/',
-      points: [
-        'Builds a mock next week for the caregivers you pick by adding open shifts to their schedules.',
-        'Fits the times around existing shifts, and every time can be adjusted.',
-        'Saves a one-page PDF per caregiver. Nothing is written back to WellSky.'
-      ]
-    }
-  ];
-  var $ = function (id) { return document.getElementById(id); };
-  function el(tag, props, kids) {
-    var n = document.createElement(tag);
-    if (props) {
-      Object.keys(props).forEach(function (k) {
-        var v = props[k];
-        if (v == null || v === false) { return; }
-        if (k === 'class') { n.className = v; }
-        else if (k === 'text') { n.textContent = v; }
-        else if (k.slice(0, 2) === 'on') { n.addEventListener(k.slice(2), v); }
-        else { n.setAttribute(k, v === true ? '' : String(v)); }
-      });
-    }
-    (kids || []).forEach(function (c) {
-      if (c == null || c === false) { return; }
-      n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
-    });
-    return n;
-  }
-  async function copyText(text) {
-    try { await navigator.clipboard.writeText(text); return true; } catch (e) {
-      var ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
-      document.body.appendChild(ta);
-      ta.select();
-      var ok = false;
-      try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
-      ta.remove();
-      return ok;
-    }
-  }
-  /* Each tool's own page builds its bookmarklet and puts it on its #bookmarklet button.
-     Reading it from there keeps a single copy of every bookmarklet. */
-  function loadBookmarklet(tool) {
-    return new Promise(function (resolve, reject) {
-      var frame = document.createElement('iframe');
-      var timer = setTimeout(function () { finish(new Error('The tool page took too long to load.')); }, 15000);
-      var settled = false;
-      function finish(err, href) {
-        if (settled) { return; }
-        settled = true;
-        clearTimeout(timer);
-        frame.remove();
-        if (err) { reject(err); } else { resolve(href); }
-      }
-      frame.title = tool.name + ' (loading)';
-      frame.setAttribute('aria-hidden', 'true');
-      frame.tabIndex = -1;
-      frame.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden;';
-      frame.addEventListener('load', function () {
-        try {
-          var a = frame.contentDocument && frame.contentDocument.getElementById('bookmarklet');
-          var href = a ? a.getAttribute('href') : '';
-          if (href && href.indexOf('javascript:') === 0 && href.length > 200) { finish(null, href); }
-          else { finish(new Error('Could not find the bookmark on the ' + tool.name + ' page.')); }
-        } catch (e) {
-          finish(new Error('Could not read the ' + tool.name + ' page.'));
-        }
-      });
-      frame.src = new URL(tool.path, location.href).href;
-      document.body.appendChild(frame);
-    });
-  }
-  function buildCard(tool) {
-    var pill = el('a', {
-      class: 'bookmarklet', href: '#', title: 'Drag me to your bookmarks bar',
-      'aria-disabled': 'true'
-    }, [
-      el('img', { src: 'favicon.png', alt: '' }),
-      el('span', { text: tool.name })
-    ]);
-    var copyBtn = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', disabled: true, text: 'Copy code' });
-    var status = el('p', { class: 'hint status-line', 'aria-live': 'polite', text: 'Preparing...' });
-    var code = '';
-    function setStatus(text) { status.textContent = text; }
-    pill.addEventListener('click', function (e) {
-      e.preventDefault();
-      if (pill.getAttribute('aria-disabled') === 'true') { setStatus('Still preparing this bookmark. Try again in a moment.'); return; }
-      setStatus('Drag this button to your bookmarks bar, then click it while you are on a WellSky page.');
-    });
-    copyBtn.addEventListener('click', async function () {
-      if (!code) { return; }
-      var ok = await copyText(code);
-      setStatus(ok ? 'Bookmarklet code copied.' : 'Could not copy automatically. Right-click the button and copy the link instead.');
-    });
-    function prepare() {
-      pill.setAttribute('aria-disabled', 'true');
-      copyBtn.disabled = true;
-      setStatus('Preparing...');
-      loadBookmarklet(tool).then(function (href) {
-        code = href;
-        pill.setAttribute('href', href);
-        pill.removeAttribute('aria-disabled');
-        copyBtn.disabled = false;
-        setStatus('');
-      }).catch(function (err) {
-        setStatus('');
-        status.appendChild(document.createTextNode((err && err.message ? err.message : 'Something went wrong.') + ' '));
-        status.appendChild(el('button', { type: 'button', class: 'link-btn', text: 'Try again', onclick: prepare }));
-      });
-    }
-    var card = el('article', { class: 'card tool-card', 'data-tool': tool.id }, [
-      el('div', { class: 'tool-head' }, [
-        el('img', { class: 'tool-icon', src: 'favicon.png', alt: '' }),
-        el('div', null, [
-          el('h2', { text: tool.name }),
-          el('p', { class: 'tool-tagline', text: tool.tagline })
-        ])
-      ]),
-      el('ul', { class: 'tool-points' }, tool.points.map(function (p) { return el('li', { text: p }); })),
-      el('div', { class: 'tool-install' }, [
-        el('div', { class: 'bookmarklet-row' }, [pill]),
-        el('div', { class: 'tool-actions' }, [
-          copyBtn,
-          el('a', { class: 'btn btn-ghost btn-sm', href: tool.path, text: 'Open page' })
-        ])
-      ]),
-      status
-    ]);
-    prepare();
-    return card;
-  }
-  var grid = $('tools');
-  grid.textContent = '';
-  TOOLS.forEach(function (tool) { grid.appendChild(buildCard(tool)); });
-})();
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WSTools</title>
+  <meta name="theme-color" content="#1C5063">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="favicon.png">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="home.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <img src="favicon.png" alt="" class="brand-logo">
+        <div>
+          <h1>WSTools</h1>
+          <p class="brand-sub">Bookmarklet tools for WellSky</p>
+        </div>
+      </div>
+    </header>
+    <main class="content">
+      <section class="card">
+        <h2>Add tools to your browser</h2>
+        <ol class="steps">
+          <li>Show your bookmarks bar. In Safari choose <strong>View &rsaquo; Show Favorites Bar</strong>; in Chrome or Edge press <strong>Ctrl/Cmd + Shift + B</strong>.</li>
+          <li>Drag the button for each tool you want from the lists below onto the bar.</li>
+          <li>Log in to WellSky, then click the tool's bookmark from any WellSky page.</li>
+        </ol>
+        <p class="hint">
+          Can't drag a button? Use that tool's <strong>Copy code</strong> button, bookmark any page, then replace the bookmark's address with the copied code.
+        </p>
+      </section>
+      <div id="groups" class="tool-groups" aria-live="polite">
+        <p class="hint">Loading tools...</p>
+      </div>
+      <section class="card">
+        <h2>Good to know</h2>
+        <ul class="plain-list">
+          <li>Tools open on top of your WellSky page and use your own logged-in session. Nothing is saved or sent anywhere except WellSky.</li>
+          <li>Tool updates apply automatically. If a tool ever asks you to update its bookmark, delete the old one and drag the new button from this page.</li>
+        </ul>
+      </section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
