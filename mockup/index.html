@@ -70,9 +70,10 @@
   <script src="main.js"></script>
   <script src="send.js"></script>
   <script src="approve.js"></script>
+  <script src="keepalive.js"></script>
   <script>
     setTimeout(function () {
-      var want = ['core.js', 'bookmarklet.js', 'files.js', 'app.js', 'ready.js', 'main.js', 'send.js', 'approve.js'];
+      var want = ['core.js', 'bookmarklet.js', 'files.js', 'app.js', 'ready.js', 'main.js', 'send.js', 'approve.js', 'keepalive.js'];
       var have = window.MK_LOADED || [];
       var missing = want.filter(function (f) { return have.indexOf(f) < 0; });
       if (window.MK_READY && !missing.length) { return; }
