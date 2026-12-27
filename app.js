@@ -1,80 +1,82 @@
-/* WSTools home page - lists the tools in groups and gives each one a draggable bookmark.
+/* WSTools home page - lists the tools in collapsible sections and gives each one a draggable bookmark.
    To add a tool: create a folder with its own index.html (it must contain the standard
-   #bookmarklet install button), then add one entry to a group's tools list in GROUPS below. */
+   #bookmarklet install button), then add one entry to TOOLS below with the id of its section in GROUPS.
+   A tool whose group is missing or misspelled still shows up, in an "Other" section. */
 (function () {
   'use strict';
+
+  /* Sections, in the order they appear. All of them start closed. */
   var GROUPS = [
+    { id: 'scheduling', name: 'Scheduling', blurb: 'Caregiver texting and schedule planning.' },
+    { id: 'ops', name: 'Ops', blurb: 'Billing, payroll and backups.' }
+  ];
+
+  /* Tools, in the order they appear inside their section. */
+  var TOOLS = [
     {
-      id: 'scheduling',
-      name: 'Scheduling',
-      blurb: 'Caregiver communication and schedule planning.',
-      tools: [
-        {
-          id: 'messenger',
-          name: 'WS Messenger',
-          tagline: 'Caregiver texting through WellSky',
-          path: 'messenger/',
-          points: [
-            'One inbox for every caregiver\u2019s texts, refreshed automatically.',
-            'Text one caregiver, or a group filtered by area, RN, or client.',
-            'Every message lists the scheduling team in Reply To.'
-          ]
-        },
-        {
-          id: 'mockup',
-          name: 'MockUp',
-          tagline: 'An OpenShift tool',
-          path: 'mockup/',
-          points: [
-            'Builds a mock next week for the caregivers you pick by adding open shifts to their schedules.',
-            'Fits the times around existing shifts, and every time can be adjusted.',
-            'Saves a one-page PDF per caregiver. Nothing is written back to WellSky.'
-          ]
-        }
+      id: 'messenger',
+      group: 'scheduling',
+      name: 'WS Messenger',
+      tagline: 'Caregiver texting through WellSky',
+      path: 'messenger/',
+      points: [
+        'One inbox for every caregiver\u2019s texts, refreshed automatically.',
+        'Text one caregiver, or a group filtered by area, RN, or client.',
+        'Every message lists the scheduling team in Reply To.'
       ]
     },
     {
-      id: 'ops',
-      name: 'Ops',
-      blurb: 'Billing, payroll and backups.',
-      tools: [
-        {
-          id: 'auth',
-          name: 'SB Auth Review',
-          tagline: 'Pre-billing authorization check',
-          path: 'auth/',
-          points: [
-            'Finds carelogs with RN, missing, out-of-range, or partial-unit auth problems.',
-            'Can apply the fixes in WellSky after you review and confirm them.',
-            'Run it before billing each week.'
-          ]
-        },
-        {
-          id: 'payprep',
-          name: 'PayPrep',
-          tagline: 'Pre-payroll check',
-          path: 'payprep/',
-          points: [
-            'Finds incomplete carelogs, missing pay, long shifts, and overlapping carelogs.',
-            'Lists every caregiver with overtime and their total hours.',
-            'Run it before payroll each week.'
-          ]
-        },
-        {
-          id: 'timemachine',
-          name: 'WS TimeMachine',
-          tagline: 'Back up the schedule, clients and caregivers to one Excel file.',
-          path: 'timemachine/',
-          points: [
-            'Reads only. Never changes WellSky',
-            'Updates one file: WS TimeMachine.xlsx',
-            'Previous week, this week and the next 4 weeks'
-          ]
-        }
+      id: 'mockup',
+      group: 'scheduling',
+      name: 'MockUp',
+      tagline: 'An OpenShift tool',
+      path: 'mockup/',
+      points: [
+        'Builds a mock next week for the caregivers you pick by adding open shifts to their schedules.',
+        'Fits the times around existing shifts, and every time can be adjusted.',
+        'Saves a one-page PDF per caregiver. Nothing is written back to WellSky.'
+      ]
+    },
+    {
+      id: 'auth',
+      group: 'ops',
+      name: 'SB Auth Review',
+      tagline: 'Pre-billing authorization check',
+      path: 'auth/',
+      points: [
+        'Finds carelogs with RN, missing, out-of-range, or partial-unit auth problems.',
+        'Can apply the fixes in WellSky after you review and confirm them.',
+        'Run it before billing each week.'
+      ]
+    },
+    {
+      id: 'payprep',
+      group: 'ops',
+      name: 'PayPrep',
+      tagline: 'Pre-payroll check',
+      path: 'payprep/',
+      points: [
+        'Finds incomplete carelogs, missing pay, long shifts, and overlapping carelogs.',
+        'Lists every caregiver with overtime and their total hours.',
+        'Run it before payroll each week.'
+      ]
+    },
+    {
+      id: 'timemachine',
+      group: 'ops',
+      name: 'WS TimeMachine',
+      tagline: 'Back up the schedule, clients and caregivers to one Excel file.',
+      path: 'timemachine/',
+      points: [
+        'Reads only. Never changes WellSky',
+        'Updates one file: WS TimeMachine.xlsx',
+        'Previous week, this week and the next 4 weeks'
       ]
     }
   ];
+
   var $ = function (id) { return document.getElementById(id); };
+
   function el(tag, props, kids) {
     var n = document.createElement(tag);
     if (props) {
@@ -93,6 +95,7 @@
     });
     return n;
   }
+
   async function copyText(text) {
     try { await navigator.clipboard.writeText(text); return true; } catch (e) {
       var ta = document.createElement('textarea');
@@ -106,6 +109,7 @@
       return ok;
     }
   }
+
   /* Each tool's own page builds its bookmarklet and puts it on its #bookmarklet button.
      Reading it from there keeps a single copy of every bookmarklet. */
   function loadBookmarklet(tool) {
@@ -138,6 +142,7 @@
       document.body.appendChild(frame);
     });
   }
+
   function buildCard(tool) {
     var pill = el('a', {
       class: 'bookmarklet', href: '#', title: 'Drag me to your bookmarks bar',
@@ -149,17 +154,21 @@
     var copyBtn = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', disabled: true, text: 'Copy code' });
     var status = el('p', { class: 'hint status-line', 'aria-live': 'polite', text: 'Preparing...' });
     var code = '';
+
     function setStatus(text) { status.textContent = text; }
+
     pill.addEventListener('click', function (e) {
       e.preventDefault();
       if (pill.getAttribute('aria-disabled') === 'true') { setStatus('Still preparing this bookmark. Try again in a moment.'); return; }
       setStatus('Drag this button to your bookmarks bar, then click it while you are on a WellSky page.');
     });
+
     copyBtn.addEventListener('click', async function () {
       if (!code) { return; }
       var ok = await copyText(code);
       setStatus(ok ? 'Bookmarklet code copied.' : 'Could not copy automatically. Right-click the button and copy the link instead.');
     });
+
     function prepare() {
       pill.setAttribute('aria-disabled', 'true');
       copyBtn.disabled = true;
@@ -176,6 +185,8 @@
         status.appendChild(el('button', { type: 'button', class: 'link-btn', text: 'Try again', onclick: prepare }));
       });
     }
+
+    /* Install area is a column: the draggable button on its own line, then Copy code / Open page below it. */
     var card = el('article', { class: 'card tool-card', 'data-tool': tool.id }, [
       el('div', { class: 'tool-head' }, [
         el('img', { class: 'tool-icon', src: 'favicon.png', alt: '' }),
@@ -197,21 +208,40 @@
     prepare();
     return card;
   }
-  function buildGroup(group) {
-    var headingId = 'group-' + group.id;
-    var n = group.tools.length;
-    return el('section', { class: 'tool-group', 'data-group': group.id, 'aria-labelledby': headingId }, [
-      el('div', { class: 'group-head' }, [
-        el('div', { class: 'group-title' }, [
-          el('h2', { id: headingId, text: group.name }),
-          el('span', { class: 'group-count', text: n + (n === 1 ? ' tool' : ' tools') })
+
+  function buildGroup(group, tools) {
+    var count = tools.length + (tools.length === 1 ? ' tool' : ' tools');
+    var summary = el('summary', { class: 'group-summary' }, [
+      el('span', { class: 'group-text' }, [
+        el('span', { class: 'group-title-row' }, [
+          el('h2', { class: 'group-title', text: group.name }),
+          el('span', { class: 'group-count', text: count })
         ]),
-        group.blurb ? el('p', { class: 'group-blurb', text: group.blurb }) : null
+        group.blurb ? el('span', { class: 'group-blurb', text: group.blurb }) : null
       ]),
-      el('div', { class: 'tool-grid' }, group.tools.map(buildCard))
+      el('span', { class: 'group-chevron', 'aria-hidden': 'true' })
+    ]);
+    var grid = el('div', { class: 'tool-grid' }, tools.map(buildCard));
+    /* <details> without "open" starts closed. */
+    return el('details', { class: 'tool-group', id: 'group-' + group.id, 'data-group': group.id }, [
+      summary,
+      el('div', { class: 'group-body' }, [grid])
     ]);
   }
+
+  var known = {};
+  GROUPS.forEach(function (g) { known[g.id] = true; });
+  var sections = GROUPS.map(function (g) {
+    return { group: g, tools: TOOLS.filter(function (t) { return t.group === g.id; }) };
+  });
+  var leftovers = TOOLS.filter(function (t) { return !known[t.group]; });
+  if (leftovers.length) {
+    sections.push({ group: { id: 'other', name: 'Other', blurb: 'Tools without a section yet.' }, tools: leftovers });
+  }
+
   var root = $('groups');
   root.textContent = '';
-  GROUPS.forEach(function (group) { root.appendChild(buildGroup(group)); });
+  sections.forEach(function (s) {
+    if (s.tools.length) { root.appendChild(buildGroup(s.group, s.tools)); }
+  });
 })();
