@@ -1,4 +1,4 @@
-/* MockUp bookmarklet (version 3): runs on the WellSky page, not in this app. It is turned into text, so it must stay self-contained. */
+/* MockUp bookmarklet (version 4): runs on the WellSky page, not in this app. It is turned into text, so it must stay self-contained. */
 'use strict';
 function mkBookmarklet(APP) {
  if (!/clearcareonline\.com$/i.test(location.hostname)) {
@@ -17,8 +17,9 @@ function mkBookmarklet(APP) {
  document.body.appendChild(wrap);
  var prevOverflow = document.documentElement.style.overflow;
  document.documentElement.style.overflow = 'hidden';
+ window.__mkKeepAlive = { count: 0, log: [] };
  function post(msg) { if (frame.contentWindow) { frame.contentWindow.postMessage(msg, appOrigin); } }
- function hello() { post({ type: 'mk-hello', origin: location.origin, version: 3 }); }
+ function hello() { post({ type: 'mk-hello', origin: location.origin, version: 4 }); }
  function cleanup() {
   window.removeEventListener('message', onMsg);
   document.removeEventListener('keydown', onKey);
@@ -30,6 +31,24 @@ function mkBookmarklet(APP) {
  window.__mkCleanup = cleanup;
  frame.addEventListener('load', hello);
  document.addEventListener('keydown', onKey);
+ /* WellSky logs you out after 30 idle minutes, counted by its own script on this page. Clicks inside MockUp happen in
+  a frame and never reach this page, so MockUp tells us (mk-activity) and we reset that idle clock. It sends nothing to WellSky. */
+ function poke(note) {
+  var how;
+  try {
+   var ss = window.sessionSecurity;
+   if (ss && typeof ss.activity === 'function') { ss.activity(); how = 'sessionSecurity.activity'; }
+   else { document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true })); how = 'mousemove event'; }
+  } catch (err) { how = 'failed ' + String((err && err.message) || err).replace(/[^\w .:,\-]/g, '').slice(0, 40); }
+  var box = window.__mkKeepAlive;
+  if (!box) { return; }
+  box.count++;
+  var n = String(note || '').replace(/[^\w .:,\-]/g, '').slice(0, 60);
+  if (n !== 'user') {
+   box.log.push(new Date().toLocaleTimeString() + '  ' + n + '  ->  ' + how);
+   if (box.log.length > 40) { box.log.shift(); }
+  }
+ }
  var ALLOWED = [
   /^\/caregivers\/json\?[A-Za-z0-9_%.\-=&,+*]*$/,
   /^\/dashboard\/live\/weekly\/\?weeks=[012]&reloading=true$/,
@@ -145,6 +164,7 @@ function mkBookmarklet(APP) {
   var msg = e.data || {};
   if (msg.type === 'mk-ready') { hello(); return; }
   if (msg.type === 'mk-close') { cleanup(); return; }
+  if (msg.type === 'mk-activity') { poke(msg.note); return; }
   if (msg.type !== 'mk-request' && msg.type !== 'mk-client' && msg.type !== 'mk-write') { return; }
   var out = { type: 'mk-response', id: msg.id };
   try {
