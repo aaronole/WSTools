@@ -10,6 +10,9 @@
   var KEEPALIVE_MS = 600000;           /* an ordinary WellSky read at least every 10 minutes */
   var NB_WARN_SEC = 3600;              /* Not Billable fix: warn when clock-in is over 1 hour from the scheduled start */
   var MAX_DAYS = 21;
+  var TRAINING_CLIENT = /^office\s+training$/i;    /* "Office Training" is not a real client */
+  var TRAINING_RATE = /^training hourly \(rn\)/i;  /* Office Training paid at this rate may stay under 1 hour */
+  var NOTE_TASK = /^general comment/i;             /* "General comment or change of condition" holds caregiver notes; it is not a real task */
   /* Scheduling team - always in Reply To so replies are emailed to everyone. */
   var REPLY_TO = ['35421257', '35235568', '35776502', '36441945', '39070594', '38313786', '38152006'];
   var LIST_COLS = ['caregiver', 'rating', 'email', 'mobile', 'location', 'home', 'city', 'work', 'job', 'clients',
@@ -31,7 +34,6 @@
     kaBusy: false,
     lastTell: 0
   };
-
   /* =====================================================================
      Bookmarklet - this function runs on the WellSky page, NOT in this app.
      It is converted to text with toString(), so it must be self-contained.
@@ -169,7 +171,6 @@
     }
     window.addEventListener('message', onMsg);
   }
-
   /* =====================================================================
      Helpers
      ===================================================================== */
@@ -234,7 +235,7 @@
       first: first ? first.split(' ')[0] : last.split(' ')[0]
     };
   }
-
+  function isTrainingClient(name) { return TRAINING_CLIENT.test(clean(name)); }
   /* =====================================================================
      Dates and times
      ===================================================================== */
@@ -299,7 +300,6 @@
     var m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})(?: |T)(\d{2}):(\d{2})/);
     return m ? { iso: m[1] + '-' + m[2] + '-' + m[3], min: Number(m[4]) * 60 + Number(m[5]) } : null;
   }
-
   /* =====================================================================
      WellSky requests (sent through the bookmarklet in the WellSky tab)
      ===================================================================== */
@@ -348,7 +348,6 @@
     }
     throw last;
   }
-
   /* ---------- Carelog form ---------- */
   function parseEditForm(html) {
     var doc = new DOMParser().parseFromString(String(html).replace(/<br\s*\/?>/gi, '\n'), 'text/html');
@@ -421,7 +420,6 @@
     if (missing.length) { throw new Error('The visit form has no ' + missing.join(', ') + ' field.'); }
     return p.toString();
   }
-
   /* ---------- Caregiver Hourly ---------- */
   var chCache = {};
   async function caregiverHourly(cgFormId) {
@@ -436,18 +434,38 @@
     chCache[cgFormId] = String(hits[0].rate_id);
     return chCache[cgFormId];
   }
-
-  /* ---------- Daily care log (task marks) ---------- */
-  function taskCounts(block) {
-    var c = { done: 0, notDone: 0, unmarked: 0, total: 0 };
-    Array.prototype.forEach.call(block.querySelectorAll('tr.task_record'), function (tr) {
+  /* ---------- Daily care log (task marks and caregiver notes) ---------- */
+  /* One task row: optional time cell, the task name (a link) followed by any caregiver comment, and the mark icon last. */
+  function parseTaskRow(tr) {
+    var cells = Array.prototype.slice.call(tr.querySelectorAll('td'));
+    var last = cells.length ? cells[cells.length - 1] : null;
+    var img = last ? last.querySelector('img') : null;
+    var m = (img ? img.getAttribute('src') || '' : '').match(/(no_check|no_change|check)\.png/i);
+    var k = m ? m[1].toLowerCase() : '';
+    var mark = k === 'check' ? 'done' : (k === 'no_check' ? 'notDone' : 'unmarked');
+    var mid = cells.slice(0, -1), time = '';
+    if (mid.length > 1 && /\d{1,2}:\d{2}\s*[ap]/i.test(clean(mid[0].textContent))) { time = clean(mid.shift().textContent); }
+    var a = null;
+    mid.some(function (c) { a = c.querySelector('a'); return !!a; });
+    var text = clean(mid.map(function (c) { return c.textContent; }).join(' '));
+    var name = a ? clean(a.textContent) : text;
+    var comment = '';
+    if (a && name) { comment = clean(text.indexOf(name) === 0 ? text.slice(name.length) : text.replace(name, '')); }
+    return { time: time, name: name, mark: mark, comment: comment, isNote: NOTE_TASK.test(name) };
+  }
+  /* Counts real tasks only. The General comment row and any comment typed on a task count as caregiver notes. */
+  function readTasks(block) {
+    var rows = Array.prototype.map.call(block.querySelectorAll('tr.task_record'), parseTaskRow);
+    var c = { done: 0, notDone: 0, unmarked: 0, total: 0, notes: [], rows: rows };
+    function note(s) { if (s && c.notes.indexOf(s) < 0) { c.notes.push(s); } }
+    rows.forEach(function (t) {
+      if (t.isNote) {
+        if (t.comment) { note(t.comment); } else if (t.mark === 'done') { note('(General comment is marked, but no text was found)'); }
+        return;
+      }
       c.total++;
-      var cells = tr.querySelectorAll('td');
-      var last = cells.length ? cells[cells.length - 1] : null;
-      var img = last ? last.querySelector('img') : null;
-      var m = (img ? img.getAttribute('src') || '' : '').match(/(no_check|no_change|check)\.png/i);
-      var k = m ? m[1].toLowerCase() : '';
-      if (k === 'check') { c.done++; } else if (k === 'no_check') { c.notDone++; } else { c.unmarked++; }
+      c[t.mark]++;
+      note(t.comment);
     });
     return c;
   }
@@ -471,17 +489,20 @@
     var all = doc.querySelectorAll('div.tasks');
     return all.length === 1 && visitsThatDay === 1 ? all[0] : null;
   }
+  async function loadDailyLog(clientId, dateIso) {
+    var r = await getWithRetry('/agency/ajax-patient-daily-logs/' + clientId + '/?date=' + encodeURIComponent(isoToMDY(dateIso)) + '&_=' + Date.now());
+    return new DOMParser().parseFromString(r.text, 'text/html');
+  }
   /* Aaron's clock-out rules. */
   function decideClockout(c) {
-    var marked = c.done + c.notDone;
-    if (!c.total) { return { manual: 'No task list was found for this visit' }; }
+    var marked = c.done + c.notDone, hasNote = !!(c.notes && c.notes.length);
+    if (!c.total) { return { manual: hasNote ? 'No tasks on this visit, but the caregiver left a note' : 'No task list was found for this visit' }; }
     if (c.unmarked && marked) { return { manual: 'Some tasks are marked and some are not (' + c.done + ' completed, ' + c.notDone + ' not completed, ' + c.unmarked + ' unmarked)' }; }
-    if (c.unmarked) { return { manual: 'No tasks are marked. PayPrep can\u2019t read caregiver notes yet, so check the visit for a note first.', canMessage: true }; }
+    if (c.unmarked) { return hasNote ? { manual: 'No tasks are marked, but the caregiver left a note', canMessage: true } : { follow: true }; }
     if (c.done >= 3) { return { mode: 'complete' }; }
     if (!c.done) { return { mode: 'notBillable' }; }
     return { manual: 'Only ' + c.done + ' task' + (c.done === 1 ? '' : 's') + ' marked Completed' };
   }
-
   /* =====================================================================
      Loading (read-only)
      ===================================================================== */
@@ -660,7 +681,6 @@
     return d.getTime() < now;
   }
   function tileTime(t) { return t.startMin == null ? '' : minText(t.startMin) + (t.endMin == null ? '' : '\u2013' + minText(t.endMin)); }
-
   /* =====================================================================
      The review run: read everything, then propose fixes. Nothing is saved here.
      ===================================================================== */
@@ -713,7 +733,9 @@
     function officialStart(dn, tn) { var x = toSec(f.val(dn), f.val(tn)); return x != null && Math.abs(x - c0) < 60 ? x : c0; }
     var bs = officialStart('bill_official_start_date', 'bill_official_start_time');
     var ps = officialStart('pay_official_start_date', 'pay_official_start_time');
-    var end = c0 + len, payH = Math.max(1, len / 3600);
+    /* Office Training paid at Training Hourly (RN) may stay under 1 hour. */
+    var training = isTrainingClient(base.clientName) && TRAINING_RATE.test(f.rateLabel);
+    var end = c0 + len, payH = training ? len / 3600 : Math.max(1, len / 3600);
     var o = {
       date_end: fmtDate(end), time_end: fmtHM(end),
       bill_total_hours: hoursStr(len / 3600),
@@ -752,6 +774,9 @@
     base.dateIso = mdyToIso(f.val('date_start')) || base.dateIso;
     var a = toSec(f.val('date_start'), f.val('time_start')), b = toSec(f.val('date_end'), f.val('time_end'));
     if (a != null && b != null) { base.timeText = shortTime(a) + '\u2013' + shortTime(b); }
+    /* Office Training paid at Training Hourly (RN): under 1 hour is fine, so skip it. */
+    if (job.training && TRAINING_RATE.test(f.rateLabel)) { d.stats.trainingSkipped++; return; }
+    if (job.hold) { addManual(d, base, 'Pay', job.hold); return; }
     if (f.payFinalized === 'true') { addManual(d, base, 'Pay', 'Pay problem, but payroll for this visit is already finalized'); return; }
     var curH = num(f.val('pay_total_hours')), method = f.val('pay_rate_method');
     var needH = curH < 1 - 1e-6;
@@ -789,8 +814,8 @@
   async function runReview(range, skipMsg, progress) {
     var now = Date.now();
     var d = {
-      range: range, skipMsg: skipMsg, cgByCg: {}, paper: {}, paperCount: 0,
-      clock: [], pay: [], manual: [], follow: [], info: [], warnings: [], stats: {}, kaId: ''
+      range: range, skipMsg: skipMsg, cgByCg: {}, paper: {}, paperCount: 0, dayCount: {},
+      clock: [], pay: [], manual: [], follow: [], info: [], warnings: [], stats: { trainingSkipped: 0 }, kaId: ''
     };
     function isPaper(keys) { return keys.some(function (k) { return k && d.paper[String(k)]; }); }
     progress('Loading caregivers...', 2);
@@ -801,17 +826,18 @@
       if (c.cg) { d.paper[c.cg] = 1; d.paperCount++; }
       if (c.pid) { d.paper[c.pid] = 1; }
     });
-
     progress('Loading payroll...', 9);
     var pay = await loadPayroll(range, progress);
     if (pay.pending) { d.warnings.push('WellSky still lists ' + plural(pay.pending, 'visit') + ' as pending after several retries, so ' + (pay.pending === 1 ? 'it was' : 'they were') + ' not checked for pay problems.'); }
     var onPayroll = {};
     pay.rows.forEach(function (r) { onPayroll[r.carelogId] = 1; if (!d.kaId && r.isVisit) { d.kaId = r.carelogId; } });
-
     var tiles = await loadTiles(range, progress);
     var inRange = tiles.filter(function (t) {
       return t.dateIso >= range.fromIso && t.dateIso <= range.toIso && tileStarted(t, now) &&
         !/ CANCEL/.test(t.cls) && t.cls.indexOf(' OPEN_SHIFT ') < 0;
+    });
+    inRange.forEach(function (t) {
+      if (t.type === 'care_log') { var k = t.clientId + '|' + t.dateIso; d.dayCount[k] = (d.dayCount[k] || 0) + 1; }
     });
     var toOpen = inRange.filter(function (t) { return t.type === 'care_log' && !onPayroll[t.id]; });
     inRange.filter(function (t) { return t.type === 'shift' && t.cg; }).forEach(function (t) {
@@ -819,7 +845,6 @@
       if (isPaper([t.cg])) { addManual(d, base, 'Clock-outs', 'Paper Timecards caregiver: shift was never clocked in'); }
       else { addFollow(d, base, 'noClockIn'); }
     });
-
     var inProg = [], opened = 0;
     progress('Checking ' + plural(toOpen.length, 'visit') + ' that are not on payroll...', 55);
     await pool(toOpen, 4, async function (t) {
@@ -848,18 +873,14 @@
         d.info.push(Object.assign(base, { reason: 'Complete in WellSky (' + (label || 'no status label') + ') but not on this payroll' }));
       }
     });
-
     var days = {};
     inProg.forEach(function (v) { var k = v.t.clientId + '|' + v.base.dateIso; (days[k] = days[k] || []).push(v); });
     var dayKeys = Object.keys(days), dayDone = 0;
     await pool(dayKeys, 4, async function (k) {
       var list = days[k], v0 = list[0], doc = null, err = '';
-      var count = inRange.filter(function (t) { return t.type === 'care_log' && t.clientId === v0.t.clientId && t.dateIso === v0.base.dateIso; }).length;
+      var count = d.dayCount[k] || 0;
       if (/^\d+$/.test(v0.t.clientId)) {
-        try {
-          var r = await getWithRetry('/agency/ajax-patient-daily-logs/' + v0.t.clientId + '/?date=' + encodeURIComponent(isoToMDY(v0.base.dateIso)) + '&_=' + Date.now());
-          doc = new DOMParser().parseFromString(r.text, 'text/html');
-        } catch (e) {
+        try { doc = await loadDailyLog(v0.t.clientId, v0.base.dateIso); } catch (e) {
           if (e.fatal) { throw e; }
           err = e.message;
         }
@@ -869,14 +890,14 @@
         if (!doc) { addManual(d, v.base, 'Clock-outs', 'Missed clock-out, but the daily care log could not be loaded (' + err + ')'); continue; }
         var block = findTaskBlock(doc, v.base.carelogId, count);
         if (!block) { addManual(d, v.base, 'Clock-outs', 'Missed clock-out, but PayPrep could not find this visit\u2019s tasks in the daily care log'); continue; }
-        var counts = taskCounts(block), dec = decideClockout(counts);
+        var counts = readTasks(block), dec = decideClockout(counts);
+        if (dec.follow) { addFollow(d, v.base, 'missedOut'); continue; }
         if (dec.manual) { addManual(d, v.base, 'Clock-outs', 'Missed clock-out. ' + dec.manual, dec.canMessage); continue; }
         await planClock(d, v, dec.mode, counts);
       }
       dayDone++;
       progress('Reading task lists: ' + dayDone + ' of ' + dayKeys.length, 76 + Math.round(10 * dayDone / Math.max(1, dayKeys.length)));
     });
-
     var payJobs = [];
     var visits = pay.rows.filter(function (r) { return r.isVisit; });
     d.stats.payVisits = visits.length;
@@ -897,14 +918,16 @@
         return;
       }
       var what = [under ? 'pay hours ' + hrsText(r.hours) : '', noRate ? (r.notPayable ? 'Not Payable' : 'pay rate $0') : ''].filter(Boolean).join(', ');
-      if (isPaper(r.cgKeys)) { addManual(d, base, 'Pay', 'Paper Timecards caregiver: ' + what); }
-      else if (r.pendingCalc) { addManual(d, base, 'Pay', 'WellSky is still calculating pay for this visit (' + what + ')'); }
-      else if (r.locked) { addManual(d, base, 'Pay', 'Payroll for this visit is already finalized or exported (' + what + ')'); }
-      else { payJobs.push({ r: r, base: base, under: under, noRate: noRate }); }
+      var hold = isPaper(r.cgKeys) ? 'Paper Timecards caregiver: ' + what
+        : (r.pendingCalc ? 'WellSky is still calculating pay for this visit (' + what + ')'
+          : (r.locked ? 'Payroll for this visit is already finalized or exported (' + what + ')' : ''));
+      /* Office Training under 1 hour: open the visit to check for the Training Hourly (RN) rate before flagging anything. */
+      var training = under && !noRate && isTrainingClient(r.clientName);
+      if (hold && !training) { addManual(d, base, 'Pay', hold); }
+      else { payJobs.push({ r: r, base: base, under: under, noRate: noRate, training: training, hold: hold }); }
     });
     progress('Preparing pay fixes for ' + plural(payJobs.length, 'visit') + '...', 88);
     await pool(payJobs, 3, function (job) { return planPay(d, job); });
-
     d.stats.tiles = inRange.length;
     d.stats.notOnPayroll = toOpen.length;
     d.clock.sort(byCgDate);
@@ -916,7 +939,6 @@
     progress('Done.', 100);
     return d;
   }
-
   /* =====================================================================
      Applying approved fixes: check with WellSky, save, reload, verify. Stops at the first problem.
      ===================================================================== */
@@ -933,9 +955,9 @@
     sameTime('date_start', 'time_start');
     if (it.kind === 'clock') {
       isTime('date_end', 'time_end', 'clock-out');
-      isTime('bill_official_end_date', 'bill_official_end_time', 'billing end');
+      /* Billing end and bill hours are not checked: WellSky may set its own billing time (for example 1 hour),
+         and Aaron confirmed that is normal. */
       isTime('pay_official_end_date', 'pay_official_end_time', 'pay end');
-      if (!near(f2.val('bill_total_hours'), o.bill_total_hours)) { p.push('bill hours are ' + f2.val('bill_total_hours')); }
       if (o.bill_rate_method && f2.val('bill_rate_method') !== o.bill_rate_method) { p.push('bill method is ' + f2.val('bill_rate_method') + ', not Not Billable (4)'); }
       if (!o.bill_rate_method) { same('bill_rate_method'); }
     } else {
@@ -1050,7 +1072,6 @@
     writeLog();
     renderAll();
   }
-
   /* =====================================================================
      Rendering
      ===================================================================== */
@@ -1137,7 +1158,6 @@
     Array.prototype.forEach.call(document.querySelectorAll('.pp-log'), function (t) { t.value = text; });
     Array.prototype.forEach.call(document.querySelectorAll('.pp-logwrap'), function (w) { w.classList.toggle('hidden', !state.log.length); });
   }
-
   /* ---------- Messages ---------- */
   function cardItems(cg) { return state.data.follow.filter(function (f) { return f.cg === cg && f.status === 'to-message'; }); }
   function listWords(arr) {
@@ -1266,7 +1286,115 @@
     upd();
     return card;
   }
-
+  /* ---------- View shift (read-only popup) ---------- */
+  var MARKS = { done: '\u2713 Completed', notDone: '\u2717 Not completed', unmarked: '\u2013 Not marked' };
+  var modal = { node: null, seq: 0, back: null };
+  function addModalStyle() {
+    if ($('ppModalStyle')) { return; }
+    var css = '.pp-modal{position:fixed;inset:0;z-index:1000;background:rgba(11,33,42,.55);display:flex;align-items:flex-start;justify-content:center;padding:4vh 12px;overflow:auto;box-sizing:border-box}' +
+      '.pp-modal-box{background:#fff;color:#16323c;border-radius:14px;width:100%;max-width:860px;padding:18px 20px;box-shadow:0 20px 60px rgba(0,0,0,.35);box-sizing:border-box}' +
+      '.pp-modal-head{display:flex;gap:12px;align-items:flex-start;justify-content:space-between}' +
+      '.pp-modal-head h3{margin:0;font-size:1.1rem;color:#1C5063}' +
+      '.pp-modal h4{margin:16px 0 6px;color:#1C5063}' +
+      '.pp-facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:12px 0 0}' +
+      '.pp-facts dt{font-weight:600;margin:0}.pp-facts dd{margin:0}' +
+      '.pp-mark{white-space:nowrap;font-weight:600}.pp-mark-done{color:#2e7d32}.pp-mark-notDone{color:#c62828}.pp-mark-unmarked{color:#6b7780}' +
+      '.pp-note{background:rgba(28,80,99,.08);border-left:3px solid #1C5063;padding:6px 10px;margin:6px 0;border-radius:6px}' +
+      '.pp-modal .table-wrap{overflow-x:auto}' +
+      '@media (prefers-color-scheme: dark){.pp-modal-box{background:#132a33;color:#e4eef1}.pp-modal-head h3,.pp-modal h4{color:#8fd0e2}' +
+      '.pp-mark-done{color:#81c784}.pp-mark-notDone{color:#ef9a9a}.pp-mark-unmarked{color:#a9b6bc}.pp-note{background:rgba(143,208,226,.1);border-left-color:#8fd0e2}}';
+    document.head.appendChild(el('style', { id: 'ppModalStyle', text: css }));
+  }
+  function modalKey(e) { if (e.key === 'Escape') { closeShift(); } }
+  function closeShift() {
+    modal.seq++;
+    document.removeEventListener('keydown', modalKey);
+    if (modal.node) { modal.node.remove(); modal.node = null; }
+    if (modal.back && document.body.contains(modal.back)) { try { modal.back.focus(); } catch (e) { } }
+    modal.back = null;
+  }
+  function factList(pairs) {
+    var dl = el('dl', { class: 'pp-facts' });
+    pairs.forEach(function (p) { dl.appendChild(el('dt', { text: p[0] })); dl.appendChild(el('dd', { text: p[1] })); });
+    return dl;
+  }
+  async function shiftDetails(it) {
+    var out = [];
+    if (!it.carelogId) {
+      out.push(factList([['Scheduled', it.timeText || '(not shown)'], ['Shift', it.shiftId || '']]));
+      out.push(el('p', { text: 'This shift has no visit in WellSky (the caregiver never clocked in), so there are no tasks or notes to show.' }));
+      return out;
+    }
+    var f = await loadForm(it.carelogId);
+    var dateIso = mdyToIso(f.val('date_start')) || it.dateIso;
+    var s0 = toSec(f.val('sched_date_start'), f.val('sched_time_start')), s1 = toSec(f.val('sched_date_end'), f.val('sched_time_end'));
+    var c0 = toSec(f.val('date_start'), f.val('time_start')), c1 = toSec(f.val('date_end'), f.val('time_end'));
+    out.push(factList([
+      ['Status', f.statusLabel || '(none selected)'],
+      ['Scheduled', s0 != null && s1 != null ? shortTime(s0) + '\u2013' + shortTime(s1) + ' (' + durText(s1 - s0) + ')' : '(not shown)'],
+      ['Clock-in', c0 != null ? fmtDate(c0) + ' ' + shortTime(c0) : 'none'],
+      ['Clock-out', c1 != null ? fmtDate(c1) + ' ' + shortTime(c1) : 'none'],
+      ['Pay', (f.rateLabel || '(no pay rate)') + ' \u00b7 ' + (f.val('pay_total_hours') || '0') + ' h'],
+      ['Carelog', it.carelogId]
+    ]));
+    if (!/^\d+$/.test(String(it.clientId || ''))) {
+      out.push(el('p', { class: 'hint', text: 'No client is linked to this visit, so its daily care log can\u2019t be loaded.' }));
+      return out;
+    }
+    var doc = await loadDailyLog(it.clientId, dateIso);
+    var count = (state.data && state.data.dayCount && state.data.dayCount[it.clientId + '|' + dateIso]) || 0;
+    var block = findTaskBlock(doc, it.carelogId, count);
+    if (!block) {
+      out.push(el('p', { class: 'hint', text: 'PayPrep could not find this visit\u2019s tasks in the daily care log for ' + isoToMDY(dateIso) + '.' }));
+      return out;
+    }
+    var c = readTasks(block);
+    out.push(el('h4', { text: 'Caregiver notes (' + c.notes.length + ')' }));
+    out.push(c.notes.length
+      ? el('div', null, c.notes.map(function (n) { return el('p', { class: 'pp-note', text: n }); }))
+      : el('p', { class: 'hint', text: 'No caregiver notes on this visit.' }));
+    out.push(el('h4', { text: 'Tasks: ' + c.done + ' completed, ' + c.notDone + ' not completed, ' + c.unmarked + ' not marked' }));
+    var rows = c.rows.filter(function (t) { return !t.isNote; });
+    out.push(rows.length
+      ? el('div', { class: 'table-wrap' }, [table(['Time', 'Task', 'Mark', 'Comment'], rows.map(function (t) {
+        return el('tr', null, [td(t.time || '', 'nowrap'), td(t.name || '(unnamed task)'), td(el('span', { class: 'pp-mark pp-mark-' + t.mark, text: MARKS[t.mark] })), td(t.comment || '')]);
+      }))])
+      : el('p', { class: 'hint', text: 'This visit has no tasks.' }));
+    return out;
+  }
+  async function viewShift(it, btn) {
+    closeShift();
+    addModalStyle();
+    modal.back = btn || null;
+    var seq = modal.seq;
+    var body = el('div', { 'aria-live': 'polite' }, [el('p', { class: 'hint', text: 'Loading the visit from WellSky\u2026' })]);
+    var closeB = el('button', { type: 'button', class: 'btn btn-ghost', text: 'Close', onclick: closeShift });
+    var title = (it.cgName || 'Caregiver') + ' \u00b7 ' + (it.clientName || 'Client') + ' \u00b7 ' + dayLabel(it.dateIso) + (it.timeText ? ' \u00b7 ' + it.timeText : '');
+    var box = el('div', { class: 'pp-modal-box', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'ppModalTitle' }, [
+      el('div', { class: 'pp-modal-head' }, [el('h3', { id: 'ppModalTitle', text: title }), closeB]),
+      body
+    ]);
+    var node = el('div', { class: 'pp-modal' }, [box]);
+    node.addEventListener('click', function (e) { if (e.target === node) { closeShift(); } });
+    modal.node = node;
+    document.body.appendChild(node);
+    document.addEventListener('keydown', modalKey);
+    closeB.focus();
+    var content;
+    try { content = await shiftDetails(it); } catch (e) {
+      content = [el('p', { class: 'pp-bad', text: 'Could not load this visit: ' + ((e && e.message) || e) })];
+    }
+    if (seq !== modal.seq) { return; }
+    clearNode(body);
+    content.forEach(function (n) { body.appendChild(n); });
+  }
+  function viewButton(it) {
+    return el('button', {
+      type: 'button', class: 'btn btn-ghost btn-sm', text: 'View shift', disabled: !state.connected,
+      'aria-label': 'View the shift for ' + (it.cgName || 'caregiver') + ' on ' + dayLabel(it.dateIso),
+      onclick: function (e) { viewShift(it, e.currentTarget); }
+    });
+  }
   /* ---------- Review ---------- */
   function messageInstead(key) {
     var d = state.data, m = null;
@@ -1292,12 +1420,13 @@
     var manual = d.manual.filter(function (m) { return !m.moved; });
     var mrows = failed.map(function (it) {
       return el('tr', null, [td(KINDS[it.kind]), td(cgLink(it)), td(clientLink(it)), td(dayLabel(it.dateIso), 'nowrap'), td(it.timeText, 'nowrap'), td(it.carelogId),
-        td(pill('bad', (it.saved ? 'Saved, but check by hand: ' : 'Fix failed, not saved: ') + it.message)), td('')]);
+        td(pill('bad', (it.saved ? 'Saved, but check by hand: ' : 'Fix failed, not saved: ') + it.message)), td(viewButton(it))]);
     }).concat(manual.map(function (m) {
-      var act = m.canMessage && !d.skipMsg && d.cgByCg[m.cg] && /^\d+$/.test(d.cgByCg[m.cg].pid)
-        ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: 'Text caregiver instead', onclick: function () { messageInstead(m.key); } })
-        : '';
-      return el('tr', null, [td(m.area), td(cgLink(m)), td(clientLink(m)), td(dayLabel(m.dateIso), 'nowrap'), td(m.timeText, 'nowrap'), td(m.carelogId || (m.shiftId ? 'shift ' + m.shiftId : '')), td(m.reason), td(act)]);
+      var acts = [viewButton(m)];
+      if (m.canMessage && !d.skipMsg && d.cgByCg[m.cg] && /^\d+$/.test(d.cgByCg[m.cg].pid)) {
+        acts.push(el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: 'Text caregiver instead', onclick: function () { messageInstead(m.key); } }));
+      }
+      return el('tr', null, [td(m.area), td(cgLink(m)), td(clientLink(m)), td(dayLabel(m.dateIso), 'nowrap'), td(m.timeText, 'nowrap'), td(m.carelogId || (m.shiftId ? 'shift ' + m.shiftId : '')), td(m.reason), td(acts, 'nowrap')]);
     }));
     box.appendChild(el('h3', { text: 'Needs manual review (' + mrows.length + ')' }));
     box.appendChild(mrows.length
@@ -1305,12 +1434,12 @@
       : el('div', { class: 'empty', text: 'Nothing needs manual review. \uD83C\uDF89' }));
     var frows = d.follow.map(function (f) {
       return el('tr', null, [td(cgLink(f)), td(clientLink(f)), td(dayLabel(f.dateIso), 'nowrap'), td(f.timeText, 'nowrap'),
-        td(f.type === 'missedOut' ? 'Missed clock-out, no tasks marked' : 'Never clocked in'), td(followStatus(f))]);
+        td(f.type === 'missedOut' ? 'Missed clock-out, no tasks marked' : 'Never clocked in'), td(followStatus(f)), td(viewButton(f))]);
     });
     box.appendChild(el('h3', { text: 'Waiting on caregivers (' + frows.length + ')' }));
     box.appendChild(el('p', { class: 'hint', text: 'These visits are on hold. Nothing was changed in WellSky. Fix them by hand once the caregiver answers.' }));
     box.appendChild(frows.length
-      ? el('div', { class: 'table-wrap' }, [table(['Caregiver', 'Client', 'Date', 'Time', 'What happened', 'Status'], frows)])
+      ? el('div', { class: 'table-wrap' }, [table(['Caregiver', 'Client', 'Date', 'Time', 'What happened', 'Status', ''], frows)])
       : el('div', { class: 'empty', text: 'No visits are waiting on caregivers.' }));
     if (d.info.length) {
       box.appendChild(el('h3', { text: 'Complete but not on payroll (' + d.info.length + ')' }));
@@ -1345,7 +1474,8 @@
     $('reportView').classList.remove('hidden');
     $('reportTitle').textContent = 'Week of ' + isoToMDY(d.range.fromIso) + ' \u2013 ' + isoToMDY(d.range.toIso);
     $('reportSummary').textContent = plural(d.stats.payVisits, 'visit') + ' on payroll and ' + plural(d.stats.notOnPayroll, 'visit') +
-      ' not on payroll were checked. Nothing has been saved.';
+      ' not on payroll were checked.' + (d.stats.trainingSkipped ? ' ' + plural(d.stats.trainingSkipped, 'Office Training shift') + ' paid Training Hourly (RN) under 1 hour ' + (d.stats.trainingSkipped === 1 ? 'was' : 'were') + ' left as is.' : '') +
+      ' Nothing has been saved.';
     $('warnings').innerHTML = '';
     d.warnings.forEach(function (w) { $('warnings').appendChild(el('p', { text: '\u26A0\uFE0F ' + w })); });
     $('warnings').classList.toggle('hidden', !d.warnings.length);
@@ -1353,13 +1483,12 @@
     renderAll();
     showTab(d.clock.length || !d.pay.length ? 'clock' : 'pay');
   }
-
   /* =====================================================================
      Wiring
      ===================================================================== */
   var HINTS = {
-    clock: 'Visits with a clock-in but no clock-out, where the task marks follow the rules: all tasks marked with at least 3 completed get clocked out at the scheduled length; all tasks marked Not Completed get clocked out 1 hour after clock-in and set to Not Billable. Everything else is on the Review tab. ',
-    pay: 'Visits on payroll (Travel Time excluded) with pay hours under 1 or no pay rate (Not Payable or $0). Pay hours become 1, and the pay rate becomes Caregiver Hourly. '
+    clock: 'Visits with a clock-in but no clock-out, where the task marks follow the rules: all tasks marked with at least 3 completed get clocked out at the scheduled length; all tasks marked Not Completed get clocked out 1 hour after clock-in and set to Not Billable. No tasks marked and no caregiver note: the caregiver gets a text (Messages tab). Everything else is on the Review tab. ',
+    pay: 'Visits on payroll (Travel Time excluded) with pay hours under 1 or no pay rate (Not Payable or $0). Pay hours become 1, and the pay rate becomes Caregiver Hourly. Office Training shifts paid Training Hourly (RN) may stay under 1 hour. '
   };
   function buildFixPanel(kind) {
     var p = $('panel-' + kind);
@@ -1451,6 +1580,7 @@
     var range = readRange();
     if (range.error) { $('runStatus').textContent = range.error; return; }
     if (state.data && state.log.length && !confirm('Run PayPrep again? The current results will be replaced (copy the change log first if you need it).')) { return; }
+    closeShift();
     state.running = true;
     $('runStatus').textContent = '';
     $('runBtn').disabled = true;
@@ -1534,7 +1664,6 @@
       $('copyStatus').textContent = ok ? 'Bookmarklet code copied.' : 'Could not copy automatically. Right-click the button above and copy the link instead.';
     });
   }
-
   /* Start-up self-check: if a line was lost while copying, say which part, instead of misbehaving later. */
   function selfCheck() {
     var bad = [];
@@ -1543,15 +1672,21 @@
     t(s !== null && fmtHM(s) === '02:37 PM' && fmtHMS(s + 3600) === '03:37:00 PM' && fmtDate(s) === '12/24/2026', 'time helpers');
     t(toSec('12/21/2026', '08:48:17 PM') - toSec('12/21/2026', '07:09:59 PM') === 5898, 'seconds');
     t(fmtDate(toSec('12/26/2026', '11:30 PM') + 3600) === '12/27/2026', 'midnight');
-    t(decideClockout({ done: 5, notDone: 1, unmarked: 0, total: 6 }).mode === 'complete', 'rule: 3+ completed');
-    t(decideClockout({ done: 0, notDone: 4, unmarked: 0, total: 4 }).mode === 'notBillable', 'rule: none completed');
-    t(!!decideClockout({ done: 2, notDone: 3, unmarked: 0, total: 5 }).manual, 'rule: 1-2 completed');
-    t(!!decideClockout({ done: 3, notDone: 0, unmarked: 1, total: 4 }).manual, 'rule: some unmarked');
-    t(decideClockout({ done: 0, notDone: 0, unmarked: 4, total: 4 }).canMessage === true, 'rule: none marked');
-    var blk = htmlRoot('<div class="tasks"><table><tr class="task_record"><td>1p</td><td>a</td><td class="icon"><img src="/x/check.png"></td></tr>' +
-      '<tr class="task_record"><td></td><td></td><td><img src="/x/no_check.png"></td></tr><tr class="task_record"><td></td><td></td><td><img src="no_change.png"></td></tr></table></div>');
-    var c = taskCounts(blk);
-    t(c.done === 1 && c.notDone === 1 && c.unmarked === 1 && c.total === 3, 'task marks');
+    t(decideClockout({ done: 5, notDone: 1, unmarked: 0, total: 6, notes: [] }).mode === 'complete', 'rule: 3+ completed');
+    t(decideClockout({ done: 0, notDone: 4, unmarked: 0, total: 4, notes: ['x'] }).mode === 'notBillable', 'rule: none completed');
+    t(!!decideClockout({ done: 2, notDone: 3, unmarked: 0, total: 5, notes: [] }).manual, 'rule: 1-2 completed');
+    t(!!decideClockout({ done: 3, notDone: 0, unmarked: 1, total: 4, notes: [] }).manual, 'rule: some unmarked');
+    t(decideClockout({ done: 0, notDone: 0, unmarked: 4, total: 4, notes: [] }).follow === true, 'rule: none marked, no note');
+    t(decideClockout({ done: 0, notDone: 0, unmarked: 4, total: 4, notes: ['x'] }).canMessage === true, 'rule: none marked, with note');
+    var blk = htmlRoot('<div class="tasks"><table>' +
+      '<tr class="task_record"><td>6:47 p.m.</td><td><a href="#">Dress the client</a><div><b>Ann</b>: Not home</div></td><td><img src="/x/no_check.png"></td></tr>' +
+      '<tr class="task_record"><td>6:48 p.m.</td><td><a href="#">General comment or change of condition</a><div><b>Ann</b>: Not home</div></td><td><img src="/x/check.png"></td></tr>' +
+      '<tr class="task_record"><td></td><td><a href="#">Empty trash</a></td><td><img src="/x/check.png"></td></tr>' +
+      '<tr class="task_record"><td></td><td><a href="#">Nail care</a></td><td><img src="no_change.png"></td></tr></table></div>');
+    var c = readTasks(blk);
+    t(c.done === 1 && c.notDone === 1 && c.unmarked === 1 && c.total === 3 && c.notes.length === 1 && c.notes[0] === 'Ann: Not home' && c.rows[0].time === '6:47 p.m.', 'task marks and notes');
+    t(isTrainingClient(personNames('Office Training').name) && isTrainingClient(personNames('Training, Office').name) && !isTrainingClient('Mary Smith') &&
+      TRAINING_RATE.test('Training Hourly (RN) - $25.00') && !TRAINING_RATE.test('Caregiver Hourly - $0.00'), 'Office Training rule');
     var f = { enabled: [['a', '1'], ['pay_total_hours', '0.417']], disabled: [['b', '2']] };
     t(buildBody(f, { pay_total_hours: '1' }) === 'a=1&pay_total_hours=1&notes=&b=2', 'form body');
     var pn = personNames('Smith, Mary Ann');
