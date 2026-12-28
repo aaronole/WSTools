@@ -1,0 +1,61 @@
+/* arCalc - styles used only by this tool. Shared theme is ../style.css. */
+.arc-select,
+.arc-input {
+  font: inherit;
+  font-size: 15px;
+  padding: 9px 12px;
+  min-width: 190px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+}
+.arc-select { cursor: pointer; }
+.arc-select:hover,
+.arc-input:hover { border-color: var(--brand-400); }
+.arc-input.invalid { border-color: var(--bad); background: var(--bad-soft); }
+.arc-bad { color: var(--bad); font-weight: 600; }
+
+#runView .run-grid { justify-content: flex-start; }
+
+.qb-row { display: flex; flex-wrap: wrap; gap: 14px; }
+
+.result-lines { display: flex; flex-direction: column; }
+.result-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--border);
+  font-size: 15px;
+}
+.result-line span:last-child { font-variant-numeric: tabular-nums; font-weight: 600; }
+
+.total-box {
+  margin-top: 16px;
+  padding: 18px 20px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--brand-800), var(--brand-600) 60%, var(--brand-500));
+  color: #fff;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  box-shadow: 0 4px 14px rgba(28, 80, 99, .3);
+}
+.total-label { font-size: 15px; font-weight: 600; color: var(--brand-100); }
+.total-note { font-size: 13px; color: var(--brand-200); margin-top: 2px; }
+.total-note:empty { display: none; }
+.total-value { font-size: 34px; font-weight: 800; letter-spacing: .3px; font-variant-numeric: tabular-nums; }
+
+.result-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; }
+.result-actions .hint { margin: 0; }
+.notice p { margin: 0; }
+.notice p + p { margin-top: 6px; }
+
+@media (max-width: 640px) {
+  .arc-select, .arc-input { min-width: 0; width: 100%; }
+  .qb-row .field, #runView .field { flex: 1 1 100%; }
+  .total-value { font-size: 28px; }
+}
