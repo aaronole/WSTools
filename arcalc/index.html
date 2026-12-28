@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>arCalc &middot; WSTools</title>
+<style>
+  :root{--teal:#1C5063;--bg:#fff;--card:#f5f8f9;--text:#1b2a30;--muted:#5d727a;--line:#d6e0e4}
+  @media (prefers-color-scheme:dark){:root{--bg:#10191d;--card:#18252a;--text:#e6eef1;--muted:#9bb0b8;--line:#2b3d44}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 Segoe UI,system-ui,-apple-system,Arial,sans-serif}
+  header{background:var(--teal);color:#fff;padding:20px 16px}
+  header h1{margin:0;font-size:22px;font-weight:600}
+  header p{margin:4px 0 0;opacity:.85}
+  main{max-width:720px;margin:0 auto;padding:16px;display:grid;gap:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+  h2{margin:0 0 8px;font-size:15px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+  .bm{display:inline-block;background:var(--teal);color:#fff;text-decoration:none;font-weight:600;padding:10px 20px;border-radius:999px}
+  button{font:inherit;font-weight:600;border:1px solid var(--teal);background:transparent;color:var(--teal);border-radius:999px;padding:8px 16px;cursor:pointer}
+  @media (prefers-color-scheme:dark){button{color:#8fd0e6;border-color:#8fd0e6}}
+  textarea{width:100%;min-height:96px;font:12px/1.4 Consolas,monospace;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px}
+  ol{margin:0;padding-left:20px}
+  .note{color:var(--muted);font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <h1>arCalc</h1>
+  <p>Bad Debt Expense calculator for WellSky &middot; v0.1.0</p>
+</header>
+<main>
+  <div class="card">
+    <h2>Install</h2>
+    <p><a class="bm" id="bm" href="#">arCalc</a></p>
+    <ol>
+      <li>Drag the button above to your bookmarks bar.</li>
+      <li>Open WellSky and log in.</li>
+      <li>Click the <strong>arCalc</strong> bookmark.</li>
+    </ol>
+    <p class="note">If dragging doesn't work, create a bookmark by hand and paste this as its URL:</p>
+    <textarea id="code" readonly></textarea>
+    <p><button type="button" id="copy">Copy bookmarklet</button> <span class="note" id="msg"></span></p>
+  </div>
+  <div class="card">
+    <h2>What it does</h2>
+    <p>Runs a fresh <em>Receivables (by Due Date)</em> report, sorts outstanding balances into 30-day buckets by invoice age, applies the accrual % for each bucket, and adds the SBN and SBS QuickBooks amounts to give the Bad Debt Expense. Client names are never stored or shown.</p>
+    <p class="note">Each run adds one entry to WellSky's Recent Reports, the same as clicking Run Report yourself.</p>
+  </div>
+</main>
+<script>
+(function () {
+  var src = "https://aaronole.github.io/WSTools/arcalc/arcalc.js";
+  var code = "javascript:(function(){var s=document.createElement('script');s.src='" + src +
+    "?v='+Date.now();s.onerror=function(){alert('arCalc could not be loaded.')};document.head.appendChild(s)})();";
+  document.getElementById("bm").setAttribute("href", code);
+  document.getElementById("code").value = code;
+  document.getElementById("copy").addEventListener("click", function () {
+    var ta = document.getElementById("code");
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) {}
+    document.getElementById("msg").textContent = ok ? "Copied." : "Select the text and copy it manually.";
+  });
+})();
+</script>
+</body>
+</html>
