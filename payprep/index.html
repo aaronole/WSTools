@@ -22,7 +22,7 @@
       </div>
       <button type="button" id="closeBtn" class="btn btn-on-dark hidden">Close &#x2715;</button>
     </header>
-    <main class="content">
+    <main class="content" id="main">
       <!-- ===== Standalone page (GitHub Pages) ===== -->
       <section id="setupView" class="card">
         <h2>Run it from WellSky</h2>
@@ -37,7 +37,7 @@
             </div>
           </li>
           <li>Log in to WellSky, then click the bookmark from any WellSky page.</li>
-          <li>Confirm the date range and click <strong>Run Report</strong>.</li>
+          <li>Confirm the week and click <strong>Run PayPrep</strong>.</li>
         </ol>
         <p class="hint">
           Can't drag it?
@@ -46,7 +46,8 @@
         </p>
         <p class="hint status-line" id="copyStatus" aria-live="polite"></p>
       </section>
-      <!-- ===== Embedded mode (opened by the bookmarklet inside WellSky) ===== -->
+
+      <!-- ===== Select (embedded mode, opened by the bookmarklet inside WellSky) ===== -->
       <section id="runView" class="card hidden">
         <div class="run-grid">
           <div class="date-row">
@@ -56,50 +57,49 @@
             <label class="field">To
               <input type="date" id="toDate" required>
             </label>
+            <label class="pp-check">
+              <input type="checkbox" id="skipMsg">
+              <span>Skip messaging caregivers</span>
+            </label>
           </div>
-          <button type="button" id="runBtn" class="btn btn-primary btn-lg" disabled>Run Report</button>
+          <button type="button" id="runBtn" class="btn btn-primary btn-lg" disabled>Run PayPrep</button>
         </div>
         <div id="progressWrap" class="progress-wrap hidden">
           <div class="progress"><div id="progressBar" class="progress-bar"></div></div>
           <p id="progressText" class="progress-text" aria-live="polite"></p>
         </div>
         <p id="runStatus" class="hint status-line" aria-live="polite">Connecting to WellSky...</p>
+        <p class="hint">Running PayPrep only reads from WellSky. Nothing is saved until you approve fixes and confirm.</p>
       </section>
-      <!-- ===== Report ===== -->
+
+      <!-- ===== Results ===== -->
       <section id="reportView" class="hidden">
         <div class="report-head card">
           <div>
-            <h2 id="reportTitle">Report</h2>
+            <h2 id="reportTitle">Results</h2>
             <p id="reportSummary" class="hint"></p>
           </div>
         </div>
         <div id="warnings" class="warnings hidden"></div>
-        <div class="tabs" role="tablist" aria-label="Report sections">
-          <button type="button" role="tab" class="tab active" data-tab="incomplete">Incomplete <span class="count" id="count-incomplete">0</span></button>
-          <button type="button" role="tab" class="tab" data-tab="pay">Missing Pay <span class="count" id="count-pay">0</span></button>
-          <button type="button" role="tab" class="tab" data-tab="long">Long Shifts <span class="count" id="count-long">0</span></button>
-          <button type="button" role="tab" class="tab" data-tab="overlap">Overlaps <span class="count" id="count-overlap">0</span></button>
-          <button type="button" role="tab" class="tab" data-tab="ot">Overtime <span class="count" id="count-ot">0</span></button>
+        <div class="tabs" role="tablist" aria-label="PayPrep steps">
+          <button type="button" role="tab" class="tab active" data-tab="clock">Clock-outs <span class="count" id="count-clock">0</span></button>
+          <button type="button" role="tab" class="tab" data-tab="pay">Pay <span class="count" id="count-pay">0</span></button>
+          <button type="button" role="tab" class="tab" data-tab="msg">Messages <span class="count" id="count-msg">0</span></button>
+          <button type="button" role="tab" class="tab" data-tab="review">Review <span class="count" id="count-review">0</span></button>
         </div>
-        <div class="card panel" id="panel-incomplete" role="tabpanel">
-          <p class="hint">Carelogs missing a clock-in or clock-out, or that WellSky is still calculating pay for.</p>
-          <div class="table-wrap" id="table-incomplete"></div>
+        <div class="card panel" id="panel-clock" role="tabpanel"></div>
+        <div class="card panel hidden" id="panel-pay" role="tabpanel"></div>
+        <div class="card panel hidden" id="panel-msg" role="tabpanel">
+          <p class="hint">One text per caregiver, covering all of their visits. Each one is prefilled; edit it if you like, then click <strong>Send</strong>. Nothing is sent until you do.</p>
+          <div id="msgList" class="pp-cards"></div>
         </div>
-        <div class="card panel hidden" id="panel-pay" role="tabpanel">
-          <p class="hint">Carelogs with a blank or $0 pay rate, or $0 total pay. Not-payable and cancelled carelogs are skipped.</p>
-          <div class="table-wrap" id="table-pay"></div>
-        </div>
-        <div class="card panel hidden" id="panel-long" role="tabpanel">
-          <p class="hint" id="hint-long"></p>
-          <div class="table-wrap" id="table-long"></div>
-        </div>
-        <div class="card panel hidden" id="panel-overlap" role="tabpanel">
-          <p class="hint" id="hint-overlap"></p>
-          <div class="table-wrap" id="table-overlap"></div>
-        </div>
-        <div class="card panel hidden" id="panel-ot" role="tabpanel">
-          <p class="hint">Caregivers with overtime or double overtime in this range, as WellSky calculated it.</p>
-          <div class="table-wrap" id="table-ot"></div>
+        <div class="card panel hidden" id="panel-review" role="tabpanel">
+          <div id="reviewBody"></div>
+          <div class="pp-logwrap log-wrap hidden">
+            <h3>Change log</h3>
+            <textarea class="pp-log" readonly spellcheck="false" aria-label="Change log"></textarea>
+            <div class="log-actions"><button type="button" class="btn btn-primary pp-copylog">Copy change log</button></div>
+          </div>
         </div>
       </section>
     </main>
