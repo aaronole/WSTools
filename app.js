@@ -62,6 +62,18 @@
       ]
     },
     {
+      id: 'arcalc',
+      group: 'ops',
+      name: 'arCalc',
+      tagline: 'Monthly Bad Debt Expense',
+      path: 'arcalc/',
+      points: [
+        'Runs a fresh Receivables report in WellSky and works out the Bad Debt Required.',
+        'Add the SBN and SBS QuickBooks amounts to get the Total Bad Debt Expense.',
+        'Reads only. Never changes WellSky.'
+      ]
+    },
+    {
       id: 'timemachine',
       group: 'ops',
       name: 'WS TimeMachine',
