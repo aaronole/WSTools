@@ -1,67 +1,106 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>arCalc &middot; WSTools</title>
-<style>
-  :root{--teal:#1C5063;--bg:#fff;--card:#f5f8f9;--text:#1b2a30;--muted:#5d727a;--line:#d6e0e4}
-  @media (prefers-color-scheme:dark){:root{--bg:#10191d;--card:#18252a;--text:#e6eef1;--muted:#9bb0b8;--line:#2b3d44}}
-  *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 Segoe UI,system-ui,-apple-system,Arial,sans-serif}
-  header{background:var(--teal);color:#fff;padding:20px 16px}
-  header h1{margin:0;font-size:22px;font-weight:600}
-  header p{margin:4px 0 0;opacity:.85}
-  main{max-width:720px;margin:0 auto;padding:16px;display:grid;gap:14px}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
-  h2{margin:0 0 8px;font-size:15px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
-  .bm{display:inline-block;background:var(--teal);color:#fff;text-decoration:none;font-weight:600;padding:10px 20px;border-radius:999px}
-  button{font:inherit;font-weight:600;border:1px solid var(--teal);background:transparent;color:var(--teal);border-radius:999px;padding:8px 16px;cursor:pointer}
-  @media (prefers-color-scheme:dark){button{color:#8fd0e6;border-color:#8fd0e6}}
-  textarea{width:100%;min-height:96px;font:12px/1.4 Consolas,monospace;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px}
-  ol{margin:0;padding-left:20px}
-  .note{color:var(--muted);font-size:14px}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>arCalc</title>
+  <meta name="theme-color" content="#1C5063">
+  <link rel="icon" type="image/png" href="../favicon.png">
+  <link rel="apple-touch-icon" href="../favicon.png">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="arcalc.css">
 </head>
 <body>
-<header>
-  <h1>arCalc</h1>
-  <p>Bad Debt Expense calculator for WellSky &middot; v0.1.0</p>
-</header>
-<main>
-  <div class="card">
-    <h2>Install</h2>
-    <p><a class="bm" id="bm" href="#">arCalc</a></p>
-    <ol>
-      <li>Drag the button above to your bookmarks bar.</li>
-      <li>Open WellSky and log in.</li>
-      <li>Click the <strong>arCalc</strong> bookmark.</li>
-    </ol>
-    <p class="note">If dragging doesn't work, create a bookmark by hand and paste this as its URL:</p>
-    <textarea id="code" readonly></textarea>
-    <p><button type="button" id="copy">Copy bookmarklet</button> <span class="note" id="msg"></span></p>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <img src="../favicon.png" alt="" class="brand-logo">
+        <div>
+          <h1>arCalc</h1>
+          <p class="brand-sub">Bad Debt Expense calculator</p>
+        </div>
+      </div>
+      <button type="button" id="closeBtn" class="btn btn-on-dark hidden">Close &#x2715;</button>
+    </header>
+    <main class="content">
+      <!-- ===== Standalone page (GitHub Pages) ===== -->
+      <section id="setupView" class="card">
+        <h2>Run it from WellSky</h2>
+        <ol class="steps">
+          <li>
+            Drag this button to your bookmarks / favorites bar:
+            <div class="bookmarklet-row">
+              <a id="bookmarklet" class="bookmarklet" href="#" title="Drag me to your bookmarks bar">
+                <img src="../favicon.png" alt="">
+                <span>arCalc</span>
+              </a>
+            </div>
+          </li>
+          <li>Log in to WellSky, then click the bookmark from any WellSky page.</li>
+          <li>Click <strong>Get fresh data</strong>, then enter the two QuickBooks amounts.</li>
+        </ol>
+        <p class="hint">
+          Can't drag it?
+          <button type="button" id="copyBookmarklet" class="link-btn">Copy the bookmarklet code</button>,
+          bookmark any page, then replace that bookmark's address with the copied code.
+        </p>
+        <p class="hint status-line" id="copyStatus" aria-live="polite"></p>
+      </section>
+
+      <!-- ===== Embedded mode (opened by the bookmarklet inside WellSky) ===== -->
+      <section id="runView" class="card hidden">
+        <h2>1. Get fresh data</h2>
+        <div class="run-grid">
+          <label class="field">As-of month
+            <select id="asOf" class="arc-select"></select>
+          </label>
+          <button type="button" id="runBtn" class="btn btn-primary btn-lg" disabled>Get fresh data</button>
+        </div>
+        <div id="progressWrap" class="progress-wrap hidden">
+          <div class="progress"><div id="progressBar" class="progress-bar"></div></div>
+          <p id="progressText" class="progress-text" aria-live="polite"></p>
+        </div>
+        <p id="runStatus" class="hint status-line" aria-live="polite">Connecting to WellSky...</p>
+        <p id="monthNote" class="hint hidden"></p>
+      </section>
+
+      <section id="qbView" class="card hidden">
+        <h2>2. QuickBooks Bad Debt Expense</h2>
+        <div class="qb-row">
+          <label class="field">SBN (QuickBooks)
+            <input type="text" id="qbN" class="arc-input" inputmode="decimal" autocomplete="off" placeholder="0.00">
+          </label>
+          <label class="field">SBS (QuickBooks)
+            <input type="text" id="qbS" class="arc-input" inputmode="decimal" autocomplete="off" placeholder="0.00">
+          </label>
+        </div>
+        <p class="hint">Enter each amount exactly as it appears in QuickBooks, including a minus sign if it has one.</p>
+        <p id="qbError" class="hint arc-bad status-line" aria-live="polite"></p>
+      </section>
+
+      <section id="resultView" class="card hidden">
+        <h2>Result</h2>
+        <div id="warnings" class="notice hidden" role="status"></div>
+        <div class="result-lines">
+          <div class="result-line"><span>WellSky Bad Debt Required</span><span id="rWell">&mdash;</span></div>
+          <div class="result-line"><span>SBN QuickBooks</span><span id="rN">&mdash;</span></div>
+          <div class="result-line"><span>SBS QuickBooks</span><span id="rS">&mdash;</span></div>
+        </div>
+        <div class="total-box">
+          <div>
+            <div class="total-label">Total Bad Debt Expense</div>
+            <div id="totalNote" class="total-note"></div>
+          </div>
+          <div id="rTotal" class="total-value">&mdash;</div>
+        </div>
+        <div class="result-actions">
+          <button type="button" id="copyResult" class="btn btn-ghost" disabled>Copy result</button>
+          <p id="copyResultStatus" class="hint status-line" aria-live="polite"></p>
+        </div>
+        <p id="sourceNote" class="hint"></p>
+      </section>
+    </main>
   </div>
-  <div class="card">
-    <h2>What it does</h2>
-    <p>Runs a fresh <em>Receivables (by Due Date)</em> report, sorts outstanding balances into 30-day buckets by invoice age, applies the accrual % for each bucket, and adds the SBN and SBS QuickBooks amounts to give the Bad Debt Expense. Client names are never stored or shown.</p>
-    <p class="note">Each run adds one entry to WellSky's Recent Reports, the same as clicking Run Report yourself.</p>
-  </div>
-</main>
-<script>
-(function () {
-  var src = "https://aaronole.github.io/WSTools/arcalc/arcalc.js";
-  var code = "javascript:(function(){var s=document.createElement('script');s.src='" + src +
-    "?v='+Date.now();s.onerror=function(){alert('arCalc could not be loaded.')};document.head.appendChild(s)})();";
-  document.getElementById("bm").setAttribute("href", code);
-  document.getElementById("code").value = code;
-  document.getElementById("copy").addEventListener("click", function () {
-    var ta = document.getElementById("code");
-    ta.select();
-    var ok = false;
-    try { ok = document.execCommand("copy"); } catch (e) {}
-    document.getElementById("msg").textContent = ok ? "Copied." : "Select the text and copy it manually.";
-  });
-})();
-</script>
+  <script src="app.js"></script>
 </body>
 </html>
