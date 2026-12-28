@@ -1,0 +1,43 @@
+/* PayPrep - styles used only by this tool. Shared theme: ../style.css */
+#reportView { display: flex; flex-direction: column; gap: 16px; }
+.report-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+.report-head h2 { margin: 0; }
+.warnings {
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn-text);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  font-size: 14px;
+}
+.warnings p { margin: 4px 0; }
+.panel > .hint:first-child { margin-top: 0; margin-bottom: 12px; }
+.pp-check { display: flex; align-items: center; gap: 8px; align-self: flex-end; padding: 9px 4px; font-size: 14px; font-weight: 600; color: var(--text); cursor: pointer; }
+.pp-check input { width: 18px; height: 18px; accent-color: var(--brand-600); }
+.fix-table tr.state-done td { background: var(--ok-soft) !important; }
+.fix-table tr.state-failed td { background: var(--bad-soft) !important; }
+.fix-table tr.state-saving td { background: var(--warn-bg) !important; }
+.fix-table .pill-wrap { margin-top: 4px; }
+#reviewBody h3, .log-wrap h3 { margin: 18px 0 6px; font-size: 16px; color: var(--accent-text); }
+#reviewBody h3:first-child { margin-top: 0; }
+#reviewBody .hint { margin: 0 0 8px; }
+.log-wrap { margin-top: 20px; }
+.log-wrap textarea { min-height: 150px; margin-bottom: 10px; }
+.log-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+/* ---------- Messages ---------- */
+.pp-cards { display: flex; flex-direction: column; gap: 12px; }
+.pp-card { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--surface-2); }
+.pp-card-head { color: var(--accent-text); margin-bottom: 4px; }
+.pp-items { margin: 6px 0 4px; padding-left: 18px; font-size: 13.5px; }
+.pp-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 700; color: var(--muted); margin-top: 8px; }
+.pp-input, .pp-text { font: inherit; font-size: 14.5px; font-weight: 400; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; width: 100%; box-sizing: border-box; }
+textarea.pp-text { resize: vertical; min-height: 84px; margin: 0; }
+.pp-input:focus-visible, .pp-text:focus-visible { outline: 3px solid var(--brand-300); outline-offset: 1px; }
+.pp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+.pp-actions .hint { margin: 0; }
+.pp-ok { color: var(--ok); font-weight: 700; margin: 6px 0; }
+.pp-bad { color: var(--bad); font-weight: 700; margin: 6px 0; }
+@media (max-width: 640px) {
+  .report-head { flex-direction: column; align-items: stretch; }
+  .pp-check { align-self: stretch; }
+}
