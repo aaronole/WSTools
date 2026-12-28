@@ -17,11 +17,13 @@
   var TRAINING_AIDE = /^training hourly \(aide\)/i; /* regular rules; a missed clock-out is clocked out 1 hour after clock-in */
   var NOTE_TASK = /^general comment/i;             /* "General comment or change of condition" holds caregiver notes; it is not a real task */
   var REFUSED = 'client refused';                  /* WellSky needs a comment on every Not Completed task */
+  var MSG_SUBJECT = 'URGENT - missing notes';      /* default subject of the caregiver text */
   /* Scheduling team - always in Reply To so replies are emailed to everyone. */
   var REPLY_TO = ['35421257', '35235568', '35776502', '36441945', '39070594', '38313786', '38152006'];
   var LIST_COLS = ['caregiver', 'rating', 'email', 'mobile', 'location', 'home', 'city', 'work', 'job', 'clients',
     'eligible-to-rehire', 'deactivation-reason', 'care-manager', 'profile-id', 'careacademy-status'];
   var DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  var DOW_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   var $ = function (id) { return document.getElementById(id); };
   var state = {
     wellskyOrigin: DEFAULT_WELLSKY,
@@ -294,6 +296,11 @@
     var d = fromISO(iso);
     return d ? DOW[d.getDay()] + ' ' + (d.getMonth() + 1) + '/' + d.getDate() : iso;
   }
+  /* "Sunday 12/20" for caregiver texts. */
+  function dayWords(iso) {
+    var d = fromISO(iso);
+    return d ? DOW_FULL[d.getDay()] + ' ' + (d.getMonth() + 1) + '/' + d.getDate() : (iso || 'your shift date');
+  }
   /* Previous full Sunday-Saturday week. */
   function previousWeek() {
     var today = new Date();
@@ -312,6 +319,16 @@
     var h = (+tm[1]) % 12;
     if (tm[4].toUpperCase() === 'PM') { h += 12; }
     return Date.UTC(+dm[3], +dm[1] - 1, +dm[2], h, +tm[2], +(tm[3] || 0)) / 1000;
+  }
+  /* Same as toSec, but also takes "2026-12-20" dates and 24-hour times (used only for the scheduled time). */
+  function looseSec(d, t) {
+    var s = toSec(d, t);
+    if (s != null) { return s; }
+    var dd = clean(d), iso = /^\d{4}-\d{2}-\d{2}/.test(dd) ? dd.slice(0, 10) : mdyToIso(dd);
+    var tm = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(clean(t));
+    if (iso && tm) { return isoTimeToSec(iso, pad(+tm[1]) + ':' + tm[2]); }
+    if (iso && /^(\d{1,2}):(\d{2})/.test(clean(t))) { return toSec(isoToMDY(iso), clean(t)); }
+    return null;
   }
   /* "2026-12-21" + "19:05" (a time box) -> seconds, same UTC convention as toSec. */
   function isoTimeToSec(iso, hm) {
@@ -786,11 +803,12 @@
   function byCgDate(a, b) {
     return String(a.cgName).localeCompare(String(b.cgName)) || String(a.dateIso).localeCompare(String(b.dateIso)) || String(a.carelogId).localeCompare(String(b.carelogId));
   }
+  /* schedStart/schedEnd: the Live View tile's times (minutes after midnight), kept as a fallback for the scheduled time. */
   function fromTile(t) {
     return {
       carelogId: t.type === 'care_log' ? t.id : '', shiftId: t.type === 'shift' ? t.id : '',
       cg: t.cg, cgName: t.cgName, clientId: t.clientId, clientName: t.clientName, clientShort: t.clientShort,
-      dateIso: t.dateIso, timeText: tileTime(t)
+      dateIso: t.dateIso, timeText: tileTime(t), schedStart: t.startMin, schedEnd: t.endMin
     };
   }
   function addManual(d, base, area, reason, canMessage) {
@@ -1264,28 +1282,41 @@
   }
   /* ---------- Messages ---------- */
   function cardItems(cg) { return state.data.follow.filter(function (f) { return f.cg === cg && f.status === 'to-message'; }); }
-  function listWords(arr) {
-    var parts = arr.map(function (f) { return (f.clientShort || 'your client') + ' on ' + dayLabel(f.dateIso); });
-    if (parts.length < 2) { return parts.join(''); }
-    return parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1];
+  /* "A", "A and B", "A, B and C" */
+  function joinAnd(list) {
+    if (list.length < 2) { return list.join(''); }
+    return list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1];
+  }
+  function startKey(f) { return f.schedStart == null ? 1e9 : f.schedStart; }
+  /* The default text. Shifts are grouped by date (dates in order), and clients on the same date are listed by scheduled time.
+     items: [{ clientShort, dateIso, schedStart }] */
+  function missingText(first, items) {
+    var sorted = items.slice().sort(function (a, b) {
+      return String(a.dateIso).localeCompare(String(b.dateIso)) || (startKey(a) - startKey(b)) || String(a.carelogId || a.shiftId || '').localeCompare(String(b.carelogId || b.shiftId || ''));
+    });
+    var groups = [];
+    sorted.forEach(function (f) {
+      var g = groups[groups.length - 1];
+      if (!g || g.iso !== f.dateIso) { g = { iso: f.dateIso, names: [] }; groups.push(g); }
+      var nm = f.clientShort || f.clientName || 'your client';
+      if (g.names.indexOf(nm) < 0) { g.names.push(nm); }
+    });
+    var start = 'Hey ' + (first || 'there') + '! It looks like we\'re missing a clock-in/out or tasks for your ';
+    var end = ' Please let us know asap so we can process payroll in time! :)';
+    var oneOrSame = 'Were you able to help them or should it be cancelled?';
+    if (groups.length === 1) {
+      var g0 = groups[0], who = joinAnd(g0.names) + ' on ' + dayWords(g0.iso) + '.';
+      if (sorted.length === 1) { return start + 'shift with ' + who + ' ' + oneOrSame + end; }
+      if (g0.names.length === 1) { return start + 'shifts with ' + who + ' ' + oneOrSame + end; }
+      return start + 'shifts with ' + who + ' Were you able to help all of them or are there any that should be cancelled?' + end;
+    }
+    var parts = groups.map(function (g) { return joinAnd(g.names) + ' on ' + dayWords(g.iso); });
+    var list = parts.length === 2 ? parts[0] + ' and ' + parts[1] : parts.slice(0, -1).join(', ') + ', and ' + parts[parts.length - 1];
+    return start + 'shifts with ' + list + '. ' + oneOrSame + end;
   }
   function defaultText(cg, items) {
     var c = state.data.cgByCg[cg] || {};
-    var outs = items.filter(function (f) { return f.type === 'missedOut'; });
-    var ins = items.filter(function (f) { return f.type === 'noClockIn'; });
-    var parts = [];
-    if (outs.length) {
-      parts.push('It looks like you didn\u2019t clock out of your shift' + (outs.length > 1 ? 's' : '') + ' with ' + listWords(outs) +
-        '. What time did you finish, and which tasks did you complete?');
-    }
-    if (ins.length) {
-      parts.push((outs.length ? 'Also, our' : 'Our') + ' system shows you didn\u2019t clock in for your shift' + (ins.length > 1 ? 's' : '') + ' with ' + listWords(ins) +
-        '. Were you able to make ' + (ins.length > 1 ? 'those shifts' : 'it') + '? If so, what time did you start and finish?');
-    }
-    return {
-      subject: outs.length && ins.length ? 'Shift check' : (outs.length ? 'Missed clock-out' : 'Missed clock-in'),
-      message: 'Hey ' + (c.first || 'there') + '! ' + parts.join(' ')
-    };
+    return { subject: MSG_SUBJECT, message: missingText(c.first, items) };
   }
   function getCard(cg) {
     var s = state.cards[cg] || (state.cards[cg] = { phase: 'ready', subject: '', message: '', defSubject: '', defMessage: '', error: '' });
@@ -1439,6 +1470,20 @@
     pairs.forEach(function (p) { dl.appendChild(el('dt', { text: p[0] })); dl.appendChild(el('dd', { text: p[1] })); });
     return dl;
   }
+  /* Scheduled start and end. The visit form's scheduled fields first; when the form doesn't have them (for example a visit
+     that was never clocked in), the times on the visit's Live View tile. */
+  function schedTimes(f, it) {
+    var a = looseSec(f.val('sched_date_start'), f.val('sched_time_start'));
+    var b = looseSec(f.val('sched_date_end') || f.val('sched_date_start'), f.val('sched_time_end'));
+    if (a != null && b != null) { return { s0: a, s1: b > a ? b : b + 86400, from: 'form' }; }
+    if (it && it.schedStart != null && /^\d{4}-\d{2}-\d{2}$/.test(it.dateIso || '')) {
+      var s0 = isoTimeToSec(it.dateIso, pad(Math.floor(it.schedStart / 60) % 24) + ':' + pad(it.schedStart % 60));
+      var s1 = it.schedEnd == null ? null : isoTimeToSec(it.dateIso, pad(Math.floor(it.schedEnd / 60) % 24) + ':' + pad(it.schedEnd % 60));
+      if (s1 != null && s1 <= s0) { s1 += 86400; }
+      return { s0: s0, s1: s1, from: 'Live View' };
+    }
+    return { s0: a, s1: b, from: a != null ? 'form' : '' };
+  }
   /* Everything the popup shows, read fresh from WellSky. */
   async function loadShift(it) {
     var s = { it: it };
@@ -1447,8 +1492,10 @@
     var label = f.statusLabel, ts = clean(f.val('time_start')), te = clean(f.val('time_end'));
     s.noIn = /not\s*complete/i.test(label) || !ts;
     s.noOut = s.noIn || !te;
-    s.s0 = toSec(f.val('sched_date_start'), f.val('sched_time_start'));
-    s.s1 = toSec(f.val('sched_date_end'), f.val('sched_time_end'));
+    var sc = schedTimes(f, it);
+    s.s0 = sc.s0;
+    s.s1 = sc.s1;
+    s.schedFrom = sc.from;
     s.c0 = s.noIn ? null : toSec(f.val('date_start'), ts);
     s.c1 = s.noOut ? null : toSec(f.val('date_end'), te);
     s.dateIso = (s.c0 != null ? secToIso(s.c0) : '') || (s.s0 != null ? secToIso(s.s0) : '') || mdyToIso(f.val('date_start')) || it.dateIso;
@@ -1493,7 +1540,7 @@
     if (tl.general_comment !== false) { throw new Error(nm + ' is a General comment row.'); }
     if ((tl.comments || []).length) { throw new Error(nm + ' already has comments in WellSky. Mark it there.'); }
     var cur = tl.is_complete === true ? 'done' : (tl.is_complete === false ? 'notDone' : 'unmarked');
-    if (cur !== t.mark) { throw new Error(nm + ' changed in WellSky since this popup was opened. Close it and open it again.'); }
+    if (cur !== t.mark) { throw new Error(nm + ' changed in WellSky since this visit was read. Open it again.'); }
     var body = {
       id: tl.id, title: tl.title, is_complete: want === 'done' ? true : null, logged_at: loggedAt, carelog: tl.carelog,
       general_comment: false, comments: want === 'done' ? [] : [{ tasklog: tl.id, show_in_family_room: true, comment: REFUSED }], status: '1'
@@ -1523,9 +1570,68 @@
     return p;
   }
   function itemLabel(it, dateIso) { return [isoToMDY(dateIso || it.dateIso), it.cgName, it.clientName, 'Carelog ' + it.carelogId].filter(Boolean).join(' | '); }
+  function payWhat(o) {
+    return [o.pay_total_hours ? 'pay hours 1' : '', o.pay_rate_method ? 'pay rate Caregiver Hourly' : ''].filter(Boolean).join(' \u00b7 ');
+  }
+  /* The saving steps shared by View shift and the Review checklist. Tasks are saved first, then the visit is checked by
+     WellSky, saved, reloaded and verified, then the task marks are read back from the daily care log.
+     p = { changes: [{ t, want }], clock: { cIn, len, nb } or null, pay: { overrides, snap } or null, loggedAt }.
+     Each finished step adds a line to lines. Throws at the first problem. */
+  async function saveShiftPlan(s, p, say, lines) {
+    var it = s.it, id = it.carelogId;
+    say('Checking the visit in WellSky\u2026');
+    var f1 = await loadForm(id);
+    if (f1.payFinalized === 'true') { throw new Error('Payroll for this visit is finalized.'); }
+    if (p.clock) {
+      var ts1 = clean(f1.val('time_start')), noIn1 = /not\s*complete/i.test(f1.statusLabel) || !ts1;
+      if (noIn1 !== s.noIn || (!noIn1 && clean(f1.val('time_end'))) || (!s.noIn && toSec(f1.val('date_start'), ts1) !== s.c0)) {
+        throw new Error('This visit changed in WellSky since it was read. Open it again.');
+      }
+      await completionOverrides(f1, p.clock, s.noIn);
+    }
+    if (p.pay) {
+      var sn = p.pay.snap;
+      if (f1.val('pay_total_hours') !== sn.payHours || f1.val('pay_rate_method') !== sn.payMethod || f1.val('caregiver_rate') !== sn.cgRate || clean(f1.val('time_end')) !== sn.timeEnd) {
+        throw new Error('Pay or clock-out changed in WellSky since this visit was read. Open it again.');
+      }
+    }
+    for (var i = 0; i < p.changes.length; i++) {
+      var ch = p.changes[i];
+      say('Saving task ' + (i + 1) + ' of ' + p.changes.length + '\u2026');
+      await saveTask(id, ch.t, ch.want, p.loggedAt);
+      lines.push('\u2713 \u201C' + ch.t.name + '\u201D marked ' + WANT[ch.want] + ' at ' + p.loggedAt);
+      state.log.push('TASK SAVED | ' + itemLabel(it, s.dateIso) + ' | \u201C' + ch.t.name + '\u201D \u2192 ' + WANT[ch.want] + ' at ' + p.loggedAt);
+      writeLog();
+      await sleep(250);
+    }
+    if (p.clock) {
+      say('Finishing the visit: WellSky check, save, reload\u2026');
+      var f2 = await loadForm(id);
+      var o = await completionOverrides(f2, p.clock, s.noIn);
+      var item = { carelogId: id, kind: 'clock', plan: { overrides: o } };
+      var res = await saveCarelog(item, f2);
+      var what = (s.noIn ? 'clock-in ' + shortTime(p.clock.cIn) + ', ' : '') + 'clock-out ' + shortTime(p.clock.cIn + p.clock.len) + ' (' + durText(p.clock.len) + ')' +
+        ' \u00b7 pay hours ' + o.pay_total_hours + (o.bill_rate_method === '4' ? ' \u00b7 Not Billable' : '') + (o.pay_rate_method ? ' \u00b7 pay rate Caregiver Hourly' : '');
+      lines.push('\u2713 Visit saved and verified: ' + what + (res.status ? ' \u00b7 status ' + res.status : ''));
+      state.log.push('VERIFIED | Complete visit | ' + itemLabel(it, s.dateIso) + ' | ' + what + (res.payAmount && o.pay_rate_method ? ' | pay rate now $' + res.payAmount : ''));
+    } else if (p.pay) {
+      say('Saving pay: WellSky check, save, reload\u2026');
+      var f3 = await loadForm(id);
+      var res3 = await saveCarelog({ carelogId: id, kind: 'pay', plan: { overrides: p.pay.overrides } }, f3);
+      var what3 = payWhat(p.pay.overrides);
+      lines.push('\u2713 Visit saved and verified: ' + what3);
+      state.log.push('VERIFIED | Pay | ' + itemLabel(it, s.dateIso) + ' | ' + what3 + (res3.payAmount && p.pay.overrides.pay_rate_method ? ' | pay rate now $' + res3.payAmount : ''));
+    }
+    if (p.changes.length) {
+      say('Checking the task marks in the daily care log\u2026');
+      var probs = await verifyTasks(s, p.changes);
+      if (probs.length) { throw savedError('Saved, but the daily care log shows: ' + probs.join('; ')); }
+      lines.push('\u2713 Task marks checked in the daily care log');
+    }
+  }
   async function runShiftSave(s, p, statusNode) {
     if (modal.busy || state.applying) { return; }
-    var it = s.it, id = it.carelogId, lines = [], ok = true;
+    var it = s.it, lines = [], ok = true;
     modal.busy = true;
     state.applying = true;
     renderAll();
@@ -1533,42 +1639,7 @@
     function say(t) { statusNode.textContent = t; }
     state.log.push('PayPrep change log \u2014 ' + new Date().toLocaleString() + ' \u2014 View shift \u2014 ' + itemLabel(it, s.dateIso));
     try {
-      say('Checking the visit in WellSky\u2026');
-      var f1 = await loadForm(id);
-      if (f1.payFinalized === 'true') { throw new Error('Payroll for this visit is finalized.'); }
-      if (p.clock) {
-        var ts1 = clean(f1.val('time_start')), noIn1 = /not\s*complete/i.test(f1.statusLabel) || !ts1;
-        if (noIn1 !== s.noIn || (!noIn1 && clean(f1.val('time_end'))) || (!s.noIn && toSec(f1.val('date_start'), ts1) !== s.c0)) {
-          throw new Error('This visit changed in WellSky since the popup was opened. Close it and open it again.');
-        }
-        await completionOverrides(f1, p.clock, s.noIn);
-      }
-      for (var i = 0; i < p.changes.length; i++) {
-        var ch = p.changes[i];
-        say('Saving task ' + (i + 1) + ' of ' + p.changes.length + '\u2026');
-        await saveTask(id, ch.t, ch.want, p.loggedAt);
-        lines.push('\u2713 \u201C' + ch.t.name + '\u201D marked ' + WANT[ch.want] + ' at ' + p.loggedAt);
-        state.log.push('TASK SAVED | ' + itemLabel(it, s.dateIso) + ' | \u201C' + ch.t.name + '\u201D \u2192 ' + WANT[ch.want] + ' at ' + p.loggedAt);
-        writeLog();
-        await sleep(250);
-      }
-      if (p.clock) {
-        say('Finishing the visit: WellSky check, save, reload\u2026');
-        var f2 = await loadForm(id);
-        var o = await completionOverrides(f2, p.clock, s.noIn);
-        var item = { carelogId: id, kind: 'clock', plan: { overrides: o } };
-        var res = await saveCarelog(item, f2);
-        var what = (s.noIn ? 'clock-in ' + shortTime(p.clock.cIn) + ', ' : '') + 'clock-out ' + shortTime(p.clock.cIn + p.clock.len) + ' (' + durText(p.clock.len) + ')' +
-          ' \u00b7 pay hours ' + o.pay_total_hours + (o.bill_rate_method === '4' ? ' \u00b7 Not Billable' : '') + (o.pay_rate_method ? ' \u00b7 pay rate Caregiver Hourly' : '');
-        lines.push('\u2713 Visit saved and verified: ' + what + (res.status ? ' \u00b7 status ' + res.status : ''));
-        state.log.push('VERIFIED | Complete visit | ' + itemLabel(it, s.dateIso) + ' | ' + what + (res.payAmount && o.pay_rate_method ? ' | pay rate now $' + res.payAmount : ''));
-      }
-      if (p.changes.length) {
-        say('Checking the task marks in the daily care log\u2026');
-        var probs = await verifyTasks(s, p.changes);
-        if (probs.length) { throw savedError('Saved, but the daily care log shows: ' + probs.join('; ')); }
-        lines.push('\u2713 Task marks checked in the daily care log');
-      }
+      await saveShiftPlan(s, p, say, lines);
       it.popupFixed = p.clock ? 'Finished in PayPrep ' + new Date().toLocaleTimeString() : 'Tasks updated in PayPrep ' + new Date().toLocaleTimeString();
       if (p.clock && it.status) { it.status = 'fixed'; }
     } catch (e) {
@@ -1601,7 +1672,7 @@
     var f = s.f;
     out.push(factList([
       ['Status', f.statusLabel || '(none selected)'],
-      ['Scheduled', s.s0 != null && s.s1 != null ? shortTime(s.s0) + '\u2013' + shortTime(s.s1) + ' (' + durText(s.s1 - s.s0) + ')' : '(not shown)'],
+      ['Scheduled', s.s0 != null && s.s1 != null ? shortTime(s.s0) + '\u2013' + shortTime(s.s1) + ' (' + durText(s.s1 - s.s0) + ')' + (s.schedFrom === 'Live View' ? ' (from Live View)' : '') : '(not shown)'],
       ['Clock-in', s.c0 != null ? fmtDate(s.c0) + ' ' + shortTime(s.c0) : 'none'],
       ['Clock-out', s.c1 != null ? fmtDate(s.c1) + ' ' + shortTime(s.c1) : 'none'],
       ['Pay', (f.rateLabel || '(no pay rate)') + ' \u00b7 ' + (f.val('pay_total_hours') || '0') + ' h'],
@@ -1652,6 +1723,7 @@
       if (!canClock && EMBEDDED && !s.locked) { out.push(el('p', { class: 'notice', text: 'Your PayPrep bookmark is out of date. Re-install it from the PayPrep page to save visits.' })); }
       doClock = el('input', { type: 'checkbox', checked: canClock, disabled: !canClock });
       inInput = s.noIn ? el('input', { type: 'time', 'aria-label': 'Clock-in time', disabled: !canClock }) : null;
+      /* The clock-in starts out as the scheduled start; change it if the caregiver started at a different time. */
       if (inInput && s.s0 != null) { inInput.value = secToHM24(s.s0); }
       outInput = el('input', { type: 'time', 'aria-label': 'Clock-out time', disabled: !canClock });
       nbBox = el('input', { type: 'checkbox', disabled: !canClock });
@@ -1661,6 +1733,11 @@
       times.push(el('label', null, ['Clock-out', outInput]));
       times.push(el('label', null, [nbBox, 'Not Billable']));
       out.push(el('div', { class: 'pp-row' }, times));
+      if (s.noIn) {
+        out.push(el('p', { class: 'hint', text: s.s0 != null
+          ? 'Clock-in is filled in with the scheduled start (' + shortTime(s.s0) + (s.schedFrom === 'Live View' ? ', from Live View' : '') + '). Change it if the caregiver started at a different time.'
+          : 'PayPrep couldn\u2019t find the scheduled start for this visit, so type the clock-in.' }));
+      }
       out.push(ruleLine);
       if (inInput) { inInput.addEventListener('input', update); }
       outInput.addEventListener('input', function () { ed.outTouched = true; update(); });
@@ -1701,7 +1778,7 @@
       var ts = s.c1 != null ? s.c1 : (needClock ? outSec() : null);
       if (!err && changes.length && ts == null) { err = 'Pick a clock-out time so the tasks have a time.'; }
       if (!err && !changes.length && !clock) { err = needClock || rows.length ? 'Nothing to save yet.' : ''; }
-      return { ok: !err && (changes.length > 0 || !!clock), error: err, changes: changes, clock: clock, loggedAt: ts != null ? fmtHM(ts) : '' };
+      return { ok: !err && (changes.length > 0 || !!clock), error: err, changes: changes, clock: clock, pay: null, loggedAt: ts != null ? fmtHM(ts) : '' };
     }
     function update() {
       var c = planned();
@@ -1765,7 +1842,7 @@
     content.forEach(function (n) { modal.body.appendChild(n); });
   }
   async function viewShift(it, btn) {
-    if (modal.busy) { return; }
+    if (modal.busy || bulk.running) { return; }
     closeShift();
     addModalStyle();
     modal.back = btn || null;
@@ -1788,10 +1865,229 @@
   }
   function viewButton(it) {
     return el('button', {
-      type: 'button', class: 'btn btn-ghost btn-sm', text: 'View shift', disabled: !state.connected,
+      type: 'button', class: 'btn btn-ghost btn-sm', text: 'View shift', disabled: !state.connected || bulk.running,
       'aria-label': 'View the shift for ' + (it.cgName || 'caregiver') + ' on ' + dayLabel(it.dateIso),
       onclick: function (e) { viewShift(it, e.currentTarget); }
     });
+  }
+  /* =====================================================================
+     Review checklist: "Complete all tasks + clock-in/out" for the selected shifts.
+     For each one: every unmarked task -> Completed, a missing clock-in -> the scheduled start, a missing clock-out ->
+     the scheduled length after the clock-in, pay hours at least 1, Caregiver Hourly if the pay rate is missing.
+     Uses the same save steps as View shift. One shift at a time; stops at the first problem.
+     ===================================================================== */
+  var bulk = { running: false, stop: false, confirm: false, status: '' };
+  var bulkUi = null;
+  function isFinished(it) { return it.status === 'fixed' || /^Finished/.test(it.popupFixed || ''); }
+  function reviewItems() {
+    var d = state.data;
+    return d.clock.concat(d.pay).filter(function (it) { return it.state === 'failed'; })
+      .concat(d.manual.filter(function (m) { return !m.moved; }))
+      .concat(d.follow);
+  }
+  function bulkWhyNot(it) {
+    if (!it.carelogId) { return 'This shift has no visit in WellSky (never clocked in), so there is nothing to complete. Open the shift in WellSky.'; }
+    if (isFinished(it)) { return 'Already finished in PayPrep.'; }
+    return '';
+  }
+  function bulkSelected() {
+    var seen = {};
+    return reviewItems().filter(function (it) {
+      if (!it.bulkSel || bulkWhyNot(it) || seen[it.carelogId]) { return false; }
+      seen[it.carelogId] = 1;
+      return true;
+    });
+  }
+  function bulkReady() { return canEditTasks() && state.connected; }
+  function bulkBox(it) {
+    var why = bulkWhyNot(it);
+    var cb = el('input', {
+      type: 'checkbox', class: 'bulk-check', checked: !why && !!it.bulkSel, disabled: !!why || bulk.running || state.applying || !bulkReady(),
+      title: why || null, 'aria-label': 'Select ' + (it.cgName || 'caregiver') + ' with ' + (it.clientName || 'client') + ' on ' + dayLabel(it.dateIso)
+    });
+    cb.addEventListener('change', function () { it.bulkSel = cb.checked; bulk.confirm = false; renderBulkBar(); });
+    return cb;
+  }
+  function bulkPill(it) {
+    switch (it.bulkState) {
+      case 'waiting': return [el('br'), pill('muted', 'Waiting in the checklist run')];
+      case 'saving': return [el('br'), pill('warn', 'Completing\u2026')];
+      case 'nothing': return [el('br'), pill('ok', 'Nothing to change: tasks, clock times and pay were already done')];
+      case 'failed': return [el('br'), pill('bad', it.bulkMsg || 'Problem')];
+      case 'skipped': return [el('br'), pill('muted', 'Not attempted')];
+      default: return [];
+    }
+  }
+  /* What the checklist will save for one shift (read fresh by loadShift). null = nothing to change. Throws if PayPrep shouldn't do it. */
+  async function bulkPlan(s) {
+    var it = s.it, f = s.f;
+    if (!f) { throw new Error('No visit in WellSky.'); }
+    if (s.locked) { throw new Error('Billing or payroll for this visit is finalized.'); }
+    var tk = isTrainingClient(it.clientName) ? trainingKind(f.rateLabel) : '';
+    if (tk === 'rn') { throw new Error('Office Training paid Training Hourly (RN) is entered by hand, so PayPrep leaves it alone.'); }
+    if (s.noClient) { throw new Error('No client is linked to this visit, so its tasks can\u2019t be loaded.'); }
+    if (!s.block) { throw new Error('PayPrep could not find this visit\u2019s tasks in the daily care log. Use View shift.'); }
+    var rows = s.counts.rows.filter(function (t) { return !t.isNote; });
+    var todo = rows.filter(function (t) { return t.mark === 'unmarked'; });
+    if (todo.some(function (t) { return !t.id; })) { throw new Error('PayPrep could not read the ID of a task on this visit. Use View shift.'); }
+    var notDone = rows.filter(function (t) { return t.mark === 'notDone'; }).length;
+    if (rows.length && notDone === rows.length) { throw new Error('Every task is marked Not completed (the Not Billable rule applies). Use View shift.'); }
+    var changes = todo.map(function (t) { return { t: t, want: 'done' }; });
+    var clock = null, pay = null, endSec;
+    if (s.noIn || s.noOut) {
+      if (s.s0 == null || s.s1 == null) { throw new Error('PayPrep could not read the scheduled time. Use View shift.'); }
+      var len = s.s1 - s.s0;
+      if (!(len > 0) || len > 16 * 3600) { throw new Error('The scheduled time looks wrong (' + durText(Math.abs(len)) + '). Use View shift.'); }
+      var cIn = s.noIn ? s.s0 : s.c0;
+      if (cIn + len > nowWallSec()) { throw new Error('The clock-out would be in the future.'); }
+      clock = { cIn: cIn, len: len, nb: false };
+      endSec = cIn + len;
+    } else {
+      endSec = s.c1;
+      var o = {}, curH = num(f.val('pay_total_hours'));
+      if (curH < 1 - 1e-6) {
+        var ps = toSec(f.val('pay_official_start_date'), f.val('pay_official_start_time'));
+        if (ps == null) { throw new Error('Pay hours are under 1, but PayPrep could not read the pay start time.'); }
+        o.pay_total_hours = '1';
+        o.pay_official_end_date = fmtDate(ps + 3600);
+        o.pay_official_end_time = fmtHMS(ps + 3600);
+      }
+      if (needsRate(f)) {
+        o.pay_rate_method = '1';
+        o.caregiver_rate = await caregiverHourly(f.val('caregiver'));
+        o.pay_rate_custom_amount = '0.00';
+      }
+      var missing = Object.keys(o).filter(function (n) { return !f.has(n); });
+      if (missing.length) { throw new Error('The visit form has no ' + missing.join(', ') + ' field.'); }
+      if (Object.keys(o).length) {
+        pay = { overrides: o, snap: { payHours: f.val('pay_total_hours'), payMethod: f.val('pay_rate_method'), cgRate: f.val('caregiver_rate'), timeEnd: clean(f.val('time_end')) } };
+      }
+    }
+    if (!changes.length && !clock && !pay) { return null; }
+    return { changes: changes, clock: clock, pay: pay, loggedAt: fmtHM(endSec) };
+  }
+  async function runBulk() {
+    var list = bulkSelected();
+    if (!list.length || bulk.running || state.applying || !bulkReady()) { return; }
+    closeShift();
+    bulk.running = true;
+    bulk.stop = false;
+    bulk.confirm = false;
+    state.applying = true;
+    reviewItems().forEach(function (x) { if (list.indexOf(x) < 0 && x.bulkState !== 'failed') { x.bulkState = ''; } });
+    list.forEach(function (x) { x.bulkState = 'waiting'; x.bulkMsg = ''; });
+    state.log.push('PayPrep change log \u2014 ' + new Date().toLocaleString() + ' \u2014 Review checklist: Complete all tasks + clock-in/out \u2014 ' + plural(list.length, 'shift'));
+    renderAll();
+    var done = 0, problem = false;
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i], n = i + 1;
+      if (bulk.stop) {
+        for (var k = i; k < list.length; k++) { list[k].bulkState = 'skipped'; }
+        state.log.push('STOPPED by user. ' + plural(list.length - i, 'shift') + ' not attempted.');
+        break;
+      }
+      it.bulkState = 'saving';
+      bulk.status = 'Shift ' + n + ' of ' + list.length + ': reading it from WellSky\u2026';
+      renderReview();
+      var lines = [], s = null;
+      try {
+        s = await loadShift(it);
+        var p = await bulkPlan(s);
+        if (!p) {
+          it.bulkState = 'nothing';
+          it.bulkSel = false;
+          state.log.push('NOTHING TO CHANGE | Checklist | ' + itemLabel(it, s.dateIso));
+        } else {
+          await saveShiftPlan(s, p, function (t) { bulk.status = 'Shift ' + n + ' of ' + list.length + ': ' + t; renderBulkBar(); }, lines);
+          it.bulkState = 'done';
+          it.bulkSel = false;
+          it.popupFixed = 'Finished in PayPrep (checklist) ' + new Date().toLocaleTimeString();
+          if (it.status) { it.status = 'fixed'; }
+          done++;
+        }
+      } catch (e) {
+        var msg = (e && e.message) || String(e);
+        var partial = !!(e && e.saved) || lines.length > 0;
+        it.bulkState = 'failed';
+        it.bulkMsg = (partial ? 'Partly saved, check by hand: ' : 'Not saved: ') + msg;
+        if (partial) { it.popupFixed = 'Partly updated in PayPrep: check by hand'; }
+        state.log.push((partial ? 'CHECK MANUALLY' : 'FAILED - NOT SAVED') + ' | Checklist | ' + itemLabel(it, s ? s.dateIso : '') + ' | Error: ' + msg);
+        for (var j = i + 1; j < list.length; j++) { list[j].bulkState = 'skipped'; }
+        if (i + 1 < list.length) { state.log.push('STOPPED after a problem. ' + plural(list.length - i - 1, 'shift') + ' not attempted.'); }
+        problem = true;
+        break;
+      }
+      writeLog();
+      await sleep(350);
+    }
+    state.log.push('');
+    bulk.running = false;
+    bulk.stop = false;
+    state.applying = false;
+    bulk.status = done + ' of ' + plural(list.length, 'shift') + ' completed and verified.' + (problem ? ' Stopped at a problem: see the red note in the list below.' : '');
+    writeLog();
+    renderAll();
+  }
+  function bulkSelectAll(on) {
+    if (bulk.running || state.applying) { return; }
+    reviewItems().forEach(function (it) { if (!bulkWhyNot(it)) { it.bulkSel = on; } });
+    bulk.confirm = false;
+    renderReview();
+  }
+  function buildBulkBar(box) {
+    var ui = bulkUi = {};
+    ui.notice = el('p', { class: 'notice hidden', role: 'status' });
+    ui.all = el('button', { type: 'button', class: 'btn btn-ghost', text: 'Select all', onclick: function () { bulkSelectAll(true); } });
+    ui.none = el('button', { type: 'button', class: 'btn btn-ghost', text: 'Clear selection', onclick: function () { bulkSelectAll(false); } });
+    ui.stop = el('button', { type: 'button', class: 'btn btn-ghost hidden', text: 'Stop after this shift', onclick: function () { bulk.stop = true; renderBulkBar(); } });
+    ui.go = el('button', { type: 'button', class: 'btn btn-primary', text: 'Complete all tasks + clock-in/out (0)', onclick: function () {
+      bulk.confirm = true;
+      renderBulkBar();
+      if (bulkUi && bulkUi.yes) { bulkUi.yes.focus(); }
+    } });
+    ui.confirm = el('div', { class: 'confirm-bar hidden', role: 'alertdialog', 'aria-label': 'Confirm the checklist' });
+    ui.status = el('p', { class: 'hint status-line', 'aria-live': 'polite' });
+    box.appendChild(el('p', { class: 'hint' }, [
+      'Checklist: tick the shifts below, then ', el('strong', { text: 'Complete all tasks + clock-in/out' }),
+      '. For each shift PayPrep marks every unmarked task Completed, adds a missing clock-in at the scheduled start and a missing clock-out at the scheduled length after the clock-in, and makes sure pay is at least 1 hour (Caregiver Hourly if the pay rate is missing). Tasks already marked Not completed are left as they are. Nothing is saved until you confirm.'
+    ]));
+    box.appendChild(ui.notice);
+    box.appendChild(el('div', { class: 'apply-bar' }, [ui.all, ui.none, el('span', { class: 'spacer' }), ui.stop, ui.go]));
+    box.appendChild(ui.confirm);
+    box.appendChild(ui.status);
+    renderBulkBar();
+  }
+  function renderBulkBar() {
+    var ui = bulkUi;
+    if (!ui || !state.data) { return; }
+    var sel = bulkSelected(), n = sel.length;
+    var eligible = reviewItems().filter(function (it) { return !bulkWhyNot(it); }).length;
+    var busy = bulk.running || state.applying;
+    ui.go.textContent = 'Complete all tasks + clock-in/out (' + n + ')';
+    ui.go.disabled = busy || !n || bulk.confirm || !bulkReady();
+    ui.all.disabled = busy || !eligible || !bulkReady();
+    ui.none.disabled = busy || !n;
+    ui.stop.classList.toggle('hidden', !bulk.running);
+    ui.stop.disabled = bulk.stop;
+    ui.stop.textContent = bulk.stop ? 'Stopping after this shift\u2026' : 'Stop after this shift';
+    var notice = bulkReady() ? '' : (!EMBEDDED ? 'The checklist only works when PayPrep is opened with the bookmarklet inside WellSky.'
+      : (state.connected ? 'To use the checklist, re-install the PayPrep bookmark (version 2) from the PayPrep page.' : 'Not connected to WellSky.'));
+    ui.notice.textContent = notice;
+    ui.notice.classList.toggle('hidden', !notice);
+    ui.status.textContent = bulk.status;
+    clearNode(ui.confirm);
+    ui.yes = null;
+    var show = bulk.confirm && n > 0 && !busy;
+    ui.confirm.classList.toggle('hidden', !show);
+    if (!show) { return; }
+    ui.confirm.appendChild(el('p', null, [el('strong', { text: 'Complete ' + plural(n, 'shift') + ' in WellSky?' }),
+      ' Each shift is read again first. Its tasks are saved, then the visit is checked by WellSky, saved and reloaded to verify. One shift at a time; PayPrep stops at the first problem.']));
+    ui.confirm.appendChild(el('ul', null, sel.map(function (it) { return el('li', { text: [it.cgName, it.clientName, dayLabel(it.dateIso), it.timeText].filter(Boolean).join(' \u00b7 ') }); })));
+    ui.yes = el('button', { type: 'button', class: 'btn btn-danger', text: 'Complete ' + plural(n, 'shift'), onclick: runBulk });
+    ui.confirm.appendChild(el('div', { class: 'confirm-actions' }, [
+      el('button', { type: 'button', class: 'btn btn-ghost', text: 'Cancel', onclick: function () { bulk.confirm = false; renderBulkBar(); ui.go.focus(); } }),
+      ui.yes
+    ]));
   }
   /* ---------- Review ---------- */
   function messageInstead(key) {
@@ -1816,34 +2112,37 @@
   function renderReview() {
     var d = state.data, box = $('reviewBody');
     clearNode(box);
+    buildBulkBar(box);
     var failed = d.clock.concat(d.pay).filter(function (it) { return it.state === 'failed'; });
     var manual = d.manual.filter(function (m) { return !m.moved; });
     var open = 0;
     var mrows = failed.map(function (it) {
       if (!/^Finished/.test(it.popupFixed || '')) { open++; }
-      return el('tr', null, [td(KINDS[it.kind]), td(cgLink(it)), td(clientLink(it)), td(dayLabel(it.dateIso), 'nowrap'), td(it.timeText, 'nowrap'), td(it.carelogId),
-        td([pill('bad', (it.saved ? 'Saved, but check by hand: ' : 'Fix failed, not saved: ') + it.message)].concat(fixedPill(it))), td(viewButton(it))]);
+      return el('tr', null, [td(bulkBox(it), 'col-check'), td(KINDS[it.kind]), td(cgLink(it)), td(clientLink(it)), td(dayLabel(it.dateIso), 'nowrap'), td(it.timeText, 'nowrap'), td(it.carelogId),
+        td([pill('bad', (it.saved ? 'Saved, but check by hand: ' : 'Fix failed, not saved: ') + it.message)].concat(fixedPill(it)).concat(bulkPill(it))), td(viewButton(it))]);
     }).concat(manual.map(function (m) {
       if (!/^Finished/.test(m.popupFixed || '')) { open++; }
       var acts = [viewButton(m)];
       if (m.canMessage && !d.skipMsg && d.cgByCg[m.cg] && /^\d+$/.test(d.cgByCg[m.cg].pid)) {
-        acts.push(el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: 'Text caregiver instead', onclick: function () { messageInstead(m.key); } }));
+        acts.push(el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: 'Text caregiver instead', disabled: bulk.running, onclick: function () { messageInstead(m.key); } }));
       }
-      return el('tr', null, [td(m.area), td(cgLink(m)), td(clientLink(m)), td(dayLabel(m.dateIso), 'nowrap'), td(m.timeText, 'nowrap'), td(m.carelogId || (m.shiftId ? 'shift ' + m.shiftId : '')), td([m.reason].concat(fixedPill(m))), td(acts, 'nowrap')]);
+      return el('tr', null, [td(bulkBox(m), 'col-check'), td(m.area), td(cgLink(m)), td(clientLink(m)), td(dayLabel(m.dateIso), 'nowrap'), td(m.timeText, 'nowrap'), td(m.carelogId || (m.shiftId ? 'shift ' + m.shiftId : '')),
+        td([m.reason].concat(fixedPill(m)).concat(bulkPill(m))), td(acts, 'nowrap')]);
     }));
+    var selHead = function () { return el('span', { class: 'sr-only', text: 'Select' }); };
     box.appendChild(el('h3', { text: 'Needs manual review (' + mrows.length + ')' }));
     box.appendChild(el('p', { class: 'hint', text: 'View shift shows the visit\u2019s tasks and caregiver notes, and lets you mark tasks and add a missing clock-in or clock-out. Nothing is saved until you confirm in the popup.' }));
     box.appendChild(mrows.length
-      ? el('div', { class: 'table-wrap' }, [table(['Area', 'Caregiver', 'Client', 'Date', 'Time', 'Carelog', 'Why', ''], mrows)])
+      ? el('div', { class: 'table-wrap' }, [table([selHead(), 'Area', 'Caregiver', 'Client', 'Date', 'Time', 'Carelog', 'Why', ''], mrows)])
       : el('div', { class: 'empty', text: 'Nothing needs manual review. \uD83C\uDF89' }));
     var frows = d.follow.map(function (f) {
-      return el('tr', null, [td(cgLink(f)), td(clientLink(f)), td(dayLabel(f.dateIso), 'nowrap'), td(f.timeText, 'nowrap'),
-        td(f.type === 'missedOut' ? 'Missed clock-out, no tasks marked' : 'Never clocked in'), td([followStatus(f)].concat(f.status === 'fixed' ? [] : fixedPill(f))), td(viewButton(f))]);
+      return el('tr', null, [td(bulkBox(f), 'col-check'), td(cgLink(f)), td(clientLink(f)), td(dayLabel(f.dateIso), 'nowrap'), td(f.timeText, 'nowrap'),
+        td(f.type === 'missedOut' ? 'Missed clock-out, no tasks marked' : 'Never clocked in'), td([followStatus(f)].concat(f.status === 'fixed' ? [] : fixedPill(f)).concat(bulkPill(f))), td(viewButton(f))]);
     });
     box.appendChild(el('h3', { text: 'Waiting on caregivers (' + frows.length + ')' }));
-    box.appendChild(el('p', { class: 'hint', text: 'These visits are on hold. Nothing was changed in WellSky. Once the caregiver answers, use View shift to mark the tasks and finish the visit.' }));
+    box.appendChild(el('p', { class: 'hint', text: 'These visits are on hold. Nothing was changed in WellSky. Once the caregiver answers, use View shift (or the checklist above) to mark the tasks and finish the visit.' }));
     box.appendChild(frows.length
-      ? el('div', { class: 'table-wrap' }, [table(['Caregiver', 'Client', 'Date', 'Time', 'What happened', 'Status', ''], frows)])
+      ? el('div', { class: 'table-wrap' }, [table([selHead(), 'Caregiver', 'Client', 'Date', 'Time', 'What happened', 'Status', ''], frows)])
       : el('div', { class: 'empty', text: 'No visits are waiting on caregivers.' }));
     if (d.info.length) {
       box.appendChild(el('h3', { text: 'Complete but not on payroll (' + d.info.length + ')' }));
@@ -1875,6 +2174,8 @@
   function renderReport(d) {
     state.data = d;
     state.cards = {};
+    bulk.status = '';
+    bulk.confirm = false;
     $('reportView').classList.remove('hidden');
     $('reportTitle').textContent = 'Week of ' + isoToMDY(d.range.fromIso) + ' \u2013 ' + isoToMDY(d.range.toIso);
     var extra = [];
@@ -2079,6 +2380,11 @@
     t(toSec('12/21/2026', '08:48:17 PM') - toSec('12/21/2026', '07:09:59 PM') === 5898, 'seconds');
     t(fmtDate(toSec('12/26/2026', '11:30 PM') + 3600) === '12/27/2026', 'midnight');
     t(isoTimeToSec('2026-12-21', '19:05') === toSec('12/21/2026', '07:05 PM') && secToHM24(toSec('12/21/2026', '07:05 AM')) === '07:05' && secToIso(s) === '2026-12-24', 'time boxes');
+    t(looseSec('2026-12-21', '19:05') === toSec('12/21/2026', '07:05 PM') && looseSec('12/21/2026', '7:05 PM') === toSec('12/21/2026', '07:05 PM') && looseSec('', '') === null, 'scheduled time formats');
+    var sc = schedTimes({ val: function () { return ''; } }, { schedStart: 450, schedEnd: 570, dateIso: '2026-12-20' });
+    var sc2 = schedTimes({ val: function (n) { return { sched_date_start: '12/20/2026', sched_time_start: '08:00 AM', sched_date_end: '12/20/2026', sched_time_end: '10:00 AM' }[n] || ''; } }, { schedStart: 450, schedEnd: 570, dateIso: '2026-12-20' });
+    t(sc.from === 'Live View' && fmtHM(sc.s0) === '07:30 AM' && fmtHM(sc.s1) === '09:30 AM' && fmtDate(sc.s0) === '12/20/2026' &&
+      sc2.from === 'form' && fmtHM(sc2.s0) === '08:00 AM' && sc2.s1 - sc2.s0 === 7200, 'scheduled time');
     t(decideClockout({ done: 5, notDone: 1, unmarked: 0, total: 6, notes: [] }).mode === 'complete', 'rule: 3+ completed');
     t(decideClockout({ done: 0, notDone: 4, unmarked: 0, total: 4, notes: ['x'] }).mode === 'notBillable', 'rule: none completed');
     t(!!decideClockout({ done: 2, notDone: 3, unmarked: 0, total: 5, notes: [] }).manual, 'rule: 1-2 completed');
@@ -2108,6 +2414,13 @@
     var pn = personNames('Smith, Mary Ann');
     t(pn.name === 'Mary Ann Smith' && pn.short === 'Mary Ann S.' && pn.first === 'Mary', 'names');
     t(/^\d{4}-\d{2}-\d{2}$/.test(previousWeek().from) && fromISO(previousWeek().from).getDay() === 0, 'default week');
+    var tail = ' Please let us know asap so we can process payroll in time! :)';
+    t(missingText('Ann', [{ clientShort: 'Bob S.', dateIso: '2026-12-20', schedStart: 600 }]) ===
+      'Hey Ann! It looks like we\'re missing a clock-in/out or tasks for your shift with Bob S. on Sunday 12/20. Were you able to help them or should it be cancelled?' + tail, 'message text (one shift)');
+    t(missingText('Ann', [{ clientShort: 'Cy D.', dateIso: '2026-12-20', schedStart: 900 }, { clientShort: 'Bob S.', dateIso: '2026-12-20', schedStart: 480 }, { clientShort: 'Eve F.', dateIso: '2026-12-20', schedStart: 1200 }]) ===
+      'Hey Ann! It looks like we\'re missing a clock-in/out or tasks for your shifts with Bob S., Cy D. and Eve F. on Sunday 12/20. Were you able to help all of them or are there any that should be cancelled?' + tail, 'message text (one day)');
+    t(missingText('Ann', [{ clientShort: 'D4', dateIso: '2026-12-23', schedStart: 60 }, { clientShort: 'C3', dateIso: '2026-12-21', schedStart: 900 }, { clientShort: 'B2', dateIso: '2026-12-21', schedStart: 480 }, { clientShort: 'A1', dateIso: '2026-12-20', schedStart: 600 }]) ===
+      'Hey Ann! It looks like we\'re missing a clock-in/out or tasks for your shifts with A1 on Sunday 12/20, B2 and C3 on Monday 12/21, and D4 on Wednesday 12/23. Were you able to help them or should it be cancelled?' + tail, 'message text (several days)');
     if (bad.length) {
       var main = $('main');
       main.insertBefore(el('div', { class: 'notice', role: 'alert' }, [
