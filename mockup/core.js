@@ -244,21 +244,43 @@ function uniqueId(byId, prefix, eid, iso, rs) {
  id = prefix + eid + '-' + iso.replace(/-/g, '');
  return byId[id] ? '' : id;
 }
+/* Partial weeks: mid-week, WellSky may show only the days that are left. The plan always keeps the full Sunday-Saturday
+   week; each day column is placed by its own date, and any day the page leaves out simply stays empty. */
+function cellIso(td) {
+ var v = String(td.getAttribute('data-start') || '');
+ var ymd = v.match(/^(\d{4})-(\d{2})-(\d{2})/);
+ return mdyToIso(v) || (ymd ? ymd[1] + '-' + ymd[2] + '-' + ymd[3] : '');
+}
+function weekColumns(row) {
+ var tds = row.querySelectorAll('td.day-data'), isos = [], sunday = '';
+ Array.prototype.forEach.call(tds, function (td) {
+  var iso = cellIso(td);
+  isos.push(iso);
+  if (iso && !sunday) { var p = isoParts(iso); sunday = isoAddDays(iso, -new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay()); }
+ });
+ if (!sunday) { throw new Error('The schedule page did not show any days this tool could read (' + tds.length + ' day columns found).'); }
+ var cols = isos.map(function (iso, ci) {
+  if (iso) { var d = dayDiff(sunday, iso); return d >= 0 && d < 7 ? d : null; }
+  return tds.length === 7 ? ci : null;
+ });
+ var dates = [];
+ for (var i = 0; i < 7; i++) { dates.push(isoAddDays(sunday, i)); }
+ return { dates: dates, cols: cols };
+}
 function parseWeek(html) {
  var doc = new DOMParser().parseFromString(html, 'text/html');
  var rows = doc.querySelectorAll('tr.sched_row');
  if (!rows.length) { throw new Error('No clients were found on the schedule page. Make sure you are logged in to WellSky.'); }
- var dates = Array.prototype.map.call(rows[0].querySelectorAll('td.day-data'), function (td) { return mdyToIso(td.getAttribute('data-start')); });
- if (dates.length !== 7 || dates.some(function (d) { return !d; })) {
-  throw new Error('The schedule page did not show a full Sunday-Saturday week.');
- }
+ var wk = weekColumns(rows[0]);
+ var dates = wk.dates;
  var out = { dates: dates, existing: {}, byId: {}, opens: [], clients: {} };
  Array.prototype.forEach.call(rows, function (row) {
   var cid = row.getAttribute('data-client-id') || '';
   var a = row.querySelector('.person-name a'), nm = personNames(a ? a.textContent : '');
   out.clients[cid] = { id: cid, name: nm.name, short: nm.short };
-  Array.prototype.forEach.call(row.querySelectorAll('td.day-data'), function (td, di) {
-   if (di > 6) { return; }
+  Array.prototype.forEach.call(row.querySelectorAll('td.day-data'), function (td, ci) {
+   var di = wk.cols[ci];
+   if (di == null) { return; }
    Array.prototype.forEach.call(td.querySelectorAll('._event'), function (ev) {
     var cl = ' ' + ev.className + ' ';
     if (/ CANCELLED/.test(cl)) { return; }
