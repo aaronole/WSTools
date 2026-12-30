@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MockUp</title>
+  <title>mockUp</title>
   <meta name="theme-color" content="#1C5063">
   <link rel="icon" type="image/png" href="../favicon.png">
   <link rel="apple-touch-icon" href="../favicon.png">
@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="mockup.css">
   <link rel="stylesheet" href="mockup-update.css">
   <link rel="stylesheet" href="mockup-actions.css">
+  <link rel="stylesheet" href="mockup-ongoing.css">
 </head>
 <body>
   <div class="app mk-app" id="app">
@@ -18,7 +19,7 @@
       <div class="brand">
         <img src="../favicon.png" alt="" class="brand-logo">
         <div>
-          <h1>MockUp</h1>
+          <h1>mockUp</h1>
           <p class="brand-sub">an OpenShift tool</p>
         </div>
       </div>
@@ -38,12 +39,12 @@
             <div class="bookmarklet-row">
               <a id="bookmarklet" class="bookmarklet" href="#" title="Drag me to your bookmarks bar">
                 <img src="../favicon.png" alt="">
-                <span>MockUp</span>
+                <span>mockUp</span>
               </a>
             </div>
           </li>
           <li>Log in to WellSky, then click the bookmark from any WellSky page.</li>
-          <li>Pick caregivers, add open shifts to their next week, review the times, and save a one-page PDF for each caregiver.</li>
+          <li>Pick caregivers, add open shifts to their week (or build an Ongoing schedule from repeating shifts), review the times, and save a one-page PDF for each caregiver.</li>
         </ol>
         <p class="hint">
           Can't drag it?
@@ -70,17 +71,16 @@
   <script src="main.js"></script>
   <script src="send.js"></script>
   <script src="approve.js"></script>
-  <script src="keepalive.js"></script>
   <script>
     setTimeout(function () {
-      var want = ['core.js', 'bookmarklet.js', 'files.js', 'app.js', 'ready.js', 'main.js', 'send.js', 'approve.js', 'keepalive.js'];
+      var want = ['core.js', 'bookmarklet.js', 'files.js', 'app.js', 'ready.js', 'main.js', 'send.js', 'approve.js'];
       var have = window.MK_LOADED || [];
       var missing = want.filter(function (f) { return have.indexOf(f) < 0; });
       if (window.MK_READY && !missing.length) { return; }
       var m = document.getElementById('main');
       var p = document.createElement('p');
       p.className = 'notice';
-      p.textContent = 'MockUp did not start completely: ' + (missing.length ? missing.join(', ') + ' did not load (missing or cut off while copying). ' : '') + 'Loaded: ' + (have.join(', ') || 'none') + '.';
+      p.textContent = 'mockUp did not start completely: ' + (missing.length ? missing.join(', ') + ' did not load (missing or cut off while copying). ' : '') + 'Loaded: ' + (have.join(', ') || 'none') + '.';
       m.insertBefore(p, m.firstChild);
     }, 2500);
   </script>
