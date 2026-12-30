@@ -70,6 +70,7 @@
               <li>Paste the rows from the tracking sheet.</li>
               <li>Fills in Eligible, the payer when it changed, and the date checked, as an XLSX.</li>
               <li>Saves a zip with each eligible client&rsquo;s printout as a PDF.</li>
+              <li>Opens an email listing the clients who are not eligible.</li>
             </ul>
           </div>
         </div>
@@ -105,9 +106,14 @@
             <label class="field">Seconds between lookups
               <input type="number" id="p-delay" min="0.5" step="0.5" value="1">
             </label>
+            <label class="field-check" id="p-only-wrap">
+              <input type="checkbox" id="p-only-inelig">
+              <span>Only check ineligible clients</span>
+            </label>
           </div>
           <p class="hint">Provider ID 1417341777 and Filter By: Member ID are built in. The service date (today unless you change it) is what PRISM is asked about, and its month and year name the zip.
             Date Eligibility Checked in the XLSX is always the day you run the lookups. Names are not sent to PRISM; lookups are by Member ID only.</p>
+          <p class="hint">Only check ineligible clients starts on when any pasted row already has both Eligible and Date Eligibility Checked filled in. Rows already marked Yes with a date are then skipped and left exactly as pasted.</p>
         </div>
 
         <div class="card">
@@ -152,10 +158,13 @@
           <div class="apply-bar">
             <button type="button" class="btn btn-primary" id="p-xlsx" disabled>Download XLSX</button>
             <button type="button" class="btn btn-ghost" id="p-pdf" disabled>Save PDFs</button>
+            <a class="btn btn-ghost" id="p-email" target="_blank" rel="noopener" aria-disabled="true">Send Eligibility Update</a>
             <span class="hint inline" id="p-outmsg" aria-live="polite"></span>
           </div>
+          <p class="hint" id="p-emailnote" aria-live="polite"></p>
           <p class="hint">Hover an Eligible cell to see the reason. The XLSX has your same columns and row order (no header row), with Eligible and the date filled in and the payer replaced only where it changed.
             Payer names are translated for the sheet: Fee For Service Network is Utah Medicaid, and UNI HOME PROJ is shown here as UNI Home Program but entered as Healthy U. The PDFs keep PRISM&rsquo;s own wording.
+            Send Eligibility Update opens a new email to the scheduling team listing the clients who are not eligible; look it over before you send it.
             Nothing is stored; closing eligCheck clears everything.</p>
         </div>
       </section>
