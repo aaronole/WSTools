@@ -28,13 +28,13 @@
     {
       id: 'mockup',
       group: 'scheduling',
-      name: 'MockUp',
-      tagline: 'An OpenShift tool',
+      name: 'mockUp',
+      tagline: 'Schedule building/editing',
       path: 'mockup/',
       points: [
-        'Builds a mock next week for the caregivers you pick by adding open shifts to their schedules.',
-        'Fits the times around existing shifts, and every time can be adjusted.',
-        'Saves a one-page PDF per caregiver. Nothing is written back to WellSky.'
+        'Build mock schedules for fill-in shifts, ongoing shifts, or a mix of both.',
+        'Send built schedules to caregivers, and save a key to add later.',
+        'Save approved mocks directly to WellSky, exactly the way you built them.'
       ]
     },
     {
