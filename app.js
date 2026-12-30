@@ -40,8 +40,8 @@
     {
       id: 'auth',
       group: 'ops',
-      name: 'SB Auth Review',
-      tagline: 'Pre-billing authorization check',
+      name: 'billPrep',
+      tagline: 'Pre-billing carelog check',
       path: 'auth/',
       points: [
         'Finds carelogs with RN, missing, out-of-range, or partial-unit auth problems.',
