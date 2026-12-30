@@ -43,6 +43,28 @@ ul.plain-list li { margin: 4px 0; }
 .site textarea { min-height: 150px; }
 textarea.diagbox { min-height: 140px; margin: 12px 0 0; }
 
+/* a checkbox that sits in line with the settings boxes, bottom-aligned with them */
+.date-row .field-check {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-end;
+  gap: 10px;
+  min-height: 42px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.field-check:hover { border-color: var(--brand-400); }
+.field-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--brand-600); cursor: pointer; }
+.field-check input:focus-visible { outline: 3px solid var(--brand-300); outline-offset: 2px; }
+.field-check:has(input:disabled) { opacity: .55; cursor: not-allowed; }
+.field-check input:disabled { cursor: not-allowed; }
+
 /* ---------- Tables ---------- */
 .table-scroll { max-height: 340px; overflow: auto; }
 .table-wrap + .empty, .empty + .hint { margin-top: 10px; }
@@ -66,7 +88,8 @@ table.report td.num { width: 44px; color: var(--muted); }
 .res-Yes { color: var(--ok); font-weight: 700; }
 .res-No { color: var(--bad); font-weight: 700; }
 .res-Check { color: var(--warn-text); font-weight: 700; }
-.res-Yes[title], .res-No[title], .res-Check[title] { cursor: help; }
+.res-skip { color: var(--muted); font-style: italic; }
+.res-Yes[title], .res-No[title], .res-Check[title], .res-skip[title] { cursor: help; }
 @media (prefers-color-scheme: dark) {
   .res-Check { color: var(--warn-text); }
 }
@@ -77,6 +100,11 @@ table.report td.num { width: 44px; color: var(--muted); }
 .progress-wrap:has(.progress-text:empty) .progress-text { display: none; }
 .status-line.notice { margin: 12px 0 0; }
 .status-line:not(.notice) { margin-top: 12px; }
+#p-emailnote:empty { display: none; }
+
+/* ---------- Links styled as buttons (Send Eligibility Update) ---------- */
+a.btn { display: inline-block; text-align: center; text-decoration: none; }
+a.btn[aria-disabled="true"] { opacity: .55; cursor: not-allowed; pointer-events: none; }
 
 /* ---------- Embedded (inside ELT / PRISM) ---------- */
 body.embedded .about-grid { grid-template-columns: 1fr; }
@@ -85,5 +113,6 @@ body.embedded .about-grid { grid-template-columns: 1fr; }
   .topbar-actions { gap: 6px; }
   .site-badge { display: none; }
   .field input[type="number"], .field input[type="text"] { min-width: 0; width: 100%; max-width: none; }
+  .date-row .field-check { flex: 1 1 100%; }
   .table-scroll { max-height: 300px; }
 }
