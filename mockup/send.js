@@ -1,4 +1,4 @@
-/* MockUp: Send to caregiver. Uploads the schedule PDF to the caregiver's Files in WellSky, then prepares a text for you to check and confirm. Also holds the shared action buttons on the Ready tab. */
+/* mockUp: Send to caregiver. Uploads the schedule PDF to the caregiver's Files in WellSky, then prepares a text for you to check and confirm. Also holds the shared action buttons on the Ready tab. */
 'use strict';
 var MK_BM_WRITE = 3;
 var SD_LIMIT = 400;
@@ -15,7 +15,7 @@ function mkBanner(list) {
  var main = $('main');
  if (!main) { return; }
  main.insertBefore(el('div', { class: 'notice', role: 'alert' }, [
-  el('strong', { text: 'MockUp found a problem with its own files: ' }),
+  el('strong', { text: 'mockUp found a problem with its own files: ' }),
   list.join('; ') + '. A file was probably cut off or has a typo from copying. Re-paste the file(s) named above.'
  ]), main.firstChild);
 }
@@ -43,7 +43,7 @@ function mkAttach(card, cg) {
  if (!top) { return; }
  var panels = el('div', { class: 'mk-act-panels' });
  MK_ACTIONS.forEach(function (a) {
-  var why = !mkBmOk() ? 'Delete your MockUp bookmark and drag the new MockUp button from the WSTools home page. This needs the newer bookmark.' : a.why(cg);
+  var why = !mkBmOk() ? 'Delete your mockUp bookmark and drag the new mockUp button from the WSTools home page. This needs the newer bookmark.' : a.why(cg);
   top.appendChild(el('button', {
    type: 'button', class: 'btn btn-primary mk-act-btn', 'data-act': a.id, text: a.label,
    disabled: !!why, title: why || '', onclick: function () { a.open(cg); }
@@ -63,7 +63,7 @@ function sdSafeName(str) {
 function sdFileName(cg) {
  var d = state.week.dates;
  var base = sdSafeName(cgName(cg)).slice(0, 60) || 'Caregiver';
- return base + ' schedule ' + monthDay(d[0]) + ' - ' + monthDay(d[6]) + '.pdf';
+ return base + (state.ongoing ? ' ongoing schedule from ' + monthDay(d[0]) : ' schedule ' + monthDay(d[0]) + ' - ' + monthDay(d[6])) + '.pdf';
 }
 function sdFirst(cg) {
  var c = state.cgById[cg], p = c ? c.name.split(',') : [];
@@ -78,8 +78,15 @@ function sdWeekWords() {
  return state.weeks === 0 ? 'this week' : (state.weeks === 1 ? 'next week' : 'the week of ' + sdRange());
 }
 function sdDefaults(cg, s) {
- var subject = 'Mock Schedule ' + sdRange();
- var message = 'Hey ' + sdFirst(cg) + '! Here\'s a potential schedule for ' + sdWeekWords() + ', can you take a look and let us know if you\'d be able to help these patients?';
+ var subject, message;
+ if (state.ongoing) {
+  subject = 'Ongoing Schedule from ' + monthDay(state.week.dates[0]);
+  message = 'Hey ' + sdFirst(cg) + '! Here\'s a potential ongoing schedule (the purple shifts repeat every week) starting ' + sdWeekWords() + ', can you take a look and let us know if you\'d be able to help these patients?';
+ } else {
+  subject = 'Mock Schedule ' + sdRange();
+  message = 'Hey ' + sdFirst(cg) + '! Here\'s a potential schedule for ' + sdWeekWords() + ', can you take a look and let us know if you\'d be able to help these patients?';
+  if (scheduleModel(cg).ong) { message += ' The purple shifts would be ongoing (every week).'; }
+ }
  if (!s.subject || s.subject === s.defSubject) { s.subject = subject; }
  if (!s.message || s.message === s.defMessage) { s.message = message; }
  s.defSubject = subject;
@@ -144,7 +151,7 @@ async function sdPrepare(cg) {
    for (var i = 0; i < 4 && !key; i++) {
     var after = await sdForm(prof.pid);
     var added = after.names.filter(function (n) { return before.names.indexOf(n) < 0; });
-    if (added.length > 1) { throw new Error('WellSky now lists more than one new file, so MockUp cannot tell which is the schedule. Nothing was texted. Check the caregiver\u2019s Files.'); }
+    if (added.length > 1) { throw new Error('WellSky now lists more than one new file, so mockUp cannot tell which is the schedule. Nothing was texted. Check the caregiver\u2019s Files.'); }
     if (added.length === 1) { key = added[0]; } else { await sleep(700); }
    }
    mkNeed(key, 'The PDF was sent to WellSky but did not appear in the message window\u2019s file list. Nothing was texted. Check the caregiver\u2019s Files.');
@@ -216,7 +223,7 @@ function sdDraw(cg) {
   box.appendChild(mkLogBox(s.log));
   var row = el('div', { class: 'mk-act-actions' });
   if (!s.uncertain) { row.appendChild(el('button', { type: 'button', class: 'btn btn-primary btn-sm', text: s.where === 'send' ? 'Back to the message' : 'Try again', onclick: function () { if (s.where === 'send') { s.phase = 'ready'; sdDraw(cg); } else { sdPrepare(cg); } } })); }
-  row.appendChild(mkCopyBtn(function () { return 'MockUp send log - ' + cgName(cg) + '\n' + s.log.join('\n'); }));
+  row.appendChild(mkCopyBtn(function () { return 'mockUp send log - ' + cgName(cg) + '\n' + s.log.join('\n'); }));
   row.appendChild(el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: 'Close', onclick: function () { s.phase = 'idle'; sdDraw(cg); } }));
   box.appendChild(row);
   return;
