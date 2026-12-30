@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>eligCheck</title>
+  <meta name="theme-color" content="#1C5063">
+  <link rel="icon" type="image/png" href="../favicon.png">
+  <link rel="apple-touch-icon" href="../favicon.png">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="eligcheck.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <img src="../favicon.png" alt="" class="brand-logo">
+        <div>
+          <h1>eligCheck</h1>
+          <p class="brand-sub" id="brand-sub">Eligibility lookups for ELT and PRISM</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="site-badge hidden" id="site-badge"></span>
+        <button type="button" class="btn btn-on-dark btn-sm hidden" id="close-btn">Close</button>
+      </div>
+    </header>
+
+    <main class="content">
+
+      <!-- Shown when this page is opened on its own (this is where the bookmark is installed) -->
+      <section class="card" id="setup-card">
+        <h2>Add eligCheck to your browser</h2>
+        <ol class="steps">
+          <li>Show your bookmarks bar. In Safari choose <strong>View &rsaquo; Show Favorites Bar</strong>; in Chrome or Edge press <strong>Ctrl/Cmd + Shift + B</strong>.</li>
+          <li>Drag the button below onto the bar.</li>
+          <li>Log in to ELT or PRISM, then click the bookmark from any page on that site.</li>
+        </ol>
+        <div class="bookmarklet-row">
+          <a id="bookmarklet" class="bookmarklet" href="#" title="Drag me to your bookmarks bar" aria-disabled="true">
+            <img src="../favicon.png" alt="">
+            <span>eligCheck</span>
+          </a>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="copy-code" disabled>Copy code</button>
+        </div>
+        <p class="hint status-line" id="setup-status" aria-live="polite"></p>
+        <p class="hint">
+          One bookmark covers both sites. On
+          <strong>elt.medicaid.utah.gov</strong> it opens the Eligibility Lookup Tool version, on
+          <strong>prism.health.utah.gov</strong> it opens the PRISM version, and anywhere else it reminds you to open one of them.
+        </p>
+      </section>
+
+      <section class="card hidden" id="about-card">
+        <h2>What each version does</h2>
+        <div class="about-grid">
+          <div>
+            <h3>ELT</h3>
+            <ul class="plain-list">
+              <li>Paste First name, Last name and Medicaid ID.</li>
+              <li>Adds Eligible, Payer, Benefit Type and Program.</li>
+              <li>Saves a CSV.</li>
+            </ul>
+          </div>
+          <div>
+            <h3>PRISM</h3>
+            <ul class="plain-list">
+              <li>Paste the rows from the tracking sheet.</li>
+              <li>Fills in Eligible, the payer when it changed, and the date checked, as an XLSX.</li>
+              <li>Saves a zip with each eligible client&rsquo;s printout as a PDF.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- Shown inside the overlay while the bookmark connects to the page underneath -->
+      <section class="card hidden" id="connect-card">
+        <p class="status-line" id="connect-text" aria-live="polite">Connecting to the page that opened eligCheck&hellip;</p>
+      </section>
+
+      <!-- ====================== PRISM ====================== -->
+      <section class="site hidden" id="site-prism" aria-label="PRISM eligibility">
+        <div class="card">
+          <h2>1 &middot; Load your rows</h2>
+          <p class="hint">Copy the rows from the tracking sheet and paste them here (no header row needed). The columns must be in this order:
+            Last Name, First Name, Location, Medicaid ID, DOB, Current Payer, Eligibility Payer, Eligible, Date Eligibility Checked.
+            A 10th column is fine and is carried along.</p>
+          <textarea id="p-paste" spellcheck="false" placeholder="Paste the rows here"></textarea>
+          <div class="actions">
+            <button type="button" class="btn btn-primary" id="p-load">Load rows</button>
+            <button type="button" class="btn btn-ghost" id="p-file-btn">Load CSV file&hellip;</button>
+            <input type="file" id="p-file" accept=".csv,.tsv,.txt" hidden>
+            <span class="hint inline" id="p-loadmsg" aria-live="polite"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>2 &middot; Settings</h2>
+          <div class="date-row">
+            <label class="field">Service date
+              <input type="date" id="p-date">
+            </label>
+            <label class="field">Seconds between lookups
+              <input type="number" id="p-delay" min="0.5" step="0.5" value="1">
+            </label>
+          </div>
+          <p class="hint">Provider ID 1417341777 and Filter By: Member ID are built in. The service date (today unless you change it) is what PRISM is asked about, and its month and year name the zip.
+            Date Eligibility Checked in the XLSX is always the day you run the lookups. Names are not sent to PRISM; lookups are by Member ID only.</p>
+        </div>
+
+        <div class="card">
+          <h2 id="p-qtitle">3 &middot; Rows to run / fix</h2>
+          <div class="table-wrap table-scroll hidden" id="p-qwrap">
+            <table class="report fix-table">
+              <thead><tr><th>#</th><th>First name</th><th>Last name</th><th>Medicaid ID</th><th>Needs checking</th></tr></thead>
+              <tbody id="p-qbody"></tbody>
+            </table>
+          </div>
+          <p class="empty" id="p-qempty">Load your rows above to get started.</p>
+          <p class="hint">Rows that come back as Check stay here with the reason. Edit the name or ID, then run again. Yes and No rows leave this table and keep their place in the results below.</p>
+          <div class="apply-bar">
+            <button type="button" class="btn btn-primary btn-lg" id="p-run" disabled>Run lookups</button>
+            <button type="button" class="btn btn-ghost" id="p-stop" disabled>Stop</button>
+            <button type="button" class="btn btn-ghost" id="p-reset" disabled>Reset results</button>
+            <span class="spacer"></span>
+            <button type="button" class="btn btn-ghost btn-sm" id="p-diag" disabled>Copy diagnostics</button>
+          </div>
+          <div class="progress-wrap">
+            <div class="progress"><div class="progress-bar" id="p-bar"></div></div>
+            <p class="progress-text" id="p-progtext"></p>
+          </div>
+          <div class="pills" id="p-counts"></div>
+          <p class="hint status-line" id="p-msg" aria-live="polite"></p>
+          <textarea id="p-diagbox" class="diagbox hidden" readonly spellcheck="false"></textarea>
+        </div>
+
+        <div class="card">
+          <h2>4 &middot; Results <span class="muted">(original order)</span></h2>
+          <div class="chips" role="group" aria-label="Filter results">
+            <button type="button" class="chip" id="p-f-inelig" aria-pressed="false">Ineligible <span class="n">0</span></button>
+            <button type="button" class="chip" id="p-f-newp" aria-pressed="false">New Payer <span class="n">0</span></button>
+            <span class="hint inline" id="p-showing" aria-live="polite"></span>
+          </div>
+          <div class="table-wrap table-scroll">
+            <table class="report">
+              <thead><tr><th>#</th><th>Name</th><th>ID</th><th>Eligible</th><th>PRISM payer</th><th>Payer on file</th><th>Same Payer</th></tr></thead>
+              <tbody id="p-body"></tbody>
+            </table>
+          </div>
+          <div class="apply-bar">
+            <button type="button" class="btn btn-primary" id="p-xlsx" disabled>Download XLSX</button>
+            <button type="button" class="btn btn-ghost" id="p-pdf" disabled>Save PDFs</button>
+            <span class="hint inline" id="p-outmsg" aria-live="polite"></span>
+          </div>
+          <p class="hint">Hover an Eligible cell to see the reason. The XLSX has your same columns and row order (no header row), with Eligible and the date filled in and the payer replaced only where it changed.
+            Payer names are translated for the sheet: Fee For Service Network is Utah Medicaid, and UNI HOME PROJ is shown here as UNI Home Program but entered as Healthy U. The PDFs keep PRISM&rsquo;s own wording.
+            Nothing is stored; closing eligCheck clears everything.</p>
+        </div>
+      </section>
+
+      <!-- ====================== ELT ====================== -->
+      <section class="site hidden" id="site-elt" aria-label="Eligibility Lookup Tool">
+        <div class="card">
+          <h2>1 &middot; Load your table</h2>
+          <p class="hint">Paste from Excel or Google Sheets, or CSV text. Use columns named First Name, Last Name and Medicaid ID (in any order, with a header row),
+            or paste three columns in that order with no header. Extra columns are carried along to the CSV.</p>
+          <textarea id="e-paste" spellcheck="false" placeholder="Paste the table here"></textarea>
+          <div class="actions">
+            <button type="button" class="btn btn-primary" id="e-load">Load table</button>
+            <button type="button" class="btn btn-ghost" id="e-file-btn">Load CSV file&hellip;</button>
+            <input type="file" id="e-file" accept=".csv,.tsv,.txt" hidden>
+            <span class="hint inline" id="e-loadmsg" aria-live="polite"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>2 &middot; Settings</h2>
+          <div class="date-row">
+            <label class="field">Service date
+              <input type="date" id="e-date">
+            </label>
+            <label class="field">Provider ID
+              <input type="text" id="e-prov" autocomplete="off" inputmode="numeric">
+            </label>
+            <label class="field">Seconds between lookups
+              <input type="number" id="e-delay" min="0.5" step="0.5" value="1.5">
+            </label>
+          </div>
+          <p class="hint">Service date and Provider ID start with whatever is in the Eligibility Lookup Tool&rsquo;s form.</p>
+        </div>
+
+        <div class="card">
+          <h2 id="e-qtitle">3 &middot; Rows to run / fix</h2>
+          <div class="table-wrap table-scroll hidden" id="e-qwrap">
+            <table class="report fix-table">
+              <thead><tr><th>#</th><th>First name</th><th>Last name</th><th>Medicaid ID</th><th>Needs checking</th></tr></thead>
+              <tbody id="e-qbody"></tbody>
+            </table>
+          </div>
+          <p class="empty" id="e-qempty">Load your table above to get started.</p>
+          <p class="hint">Rows that come back as Check stay here with the reason. Edit the name or ID, then run again. Yes and No rows leave this table and keep their place in the results below.</p>
+          <div class="apply-bar">
+            <button type="button" class="btn btn-primary btn-lg" id="e-run" disabled>Run lookups</button>
+            <button type="button" class="btn btn-ghost" id="e-stop" disabled>Stop</button>
+            <button type="button" class="btn btn-ghost" id="e-reset" disabled>Reset results</button>
+          </div>
+          <div class="progress-wrap">
+            <div class="progress"><div class="progress-bar" id="e-bar"></div></div>
+            <p class="progress-text" id="e-progtext"></p>
+          </div>
+          <div class="pills" id="e-counts"></div>
+          <p class="hint status-line" id="e-msg" aria-live="polite"></p>
+        </div>
+
+        <div class="card">
+          <h2>4 &middot; Results <span class="muted">(original order)</span></h2>
+          <div class="table-wrap table-scroll">
+            <table class="report">
+              <thead><tr><th>#</th><th>Name</th><th>ID</th><th>Eligible</th><th>Payer</th><th>Benefit Type</th><th>Program</th><th>Note</th></tr></thead>
+              <tbody id="e-body"></tbody>
+            </table>
+          </div>
+          <div class="apply-bar">
+            <button type="button" class="btn btn-primary" id="e-csv" disabled>Download CSV</button>
+            <button type="button" class="btn btn-ghost" id="e-copy" disabled>Copy CSV</button>
+            <span class="hint inline" id="e-outmsg" aria-live="polite"></span>
+          </div>
+          <p class="hint">Download works any time and includes whatever has been looked up so far. Nothing is stored; closing eligCheck clears everything.</p>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+  <script src="files.js"></script>
+  <script src="prism.js"></script>
+  <script src="elt.js"></script>
+</body>
+</html>
