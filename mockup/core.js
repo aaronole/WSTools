@@ -1,10 +1,11 @@
-/* MockUp core: settings, state, helpers, WellSky data loading, schedule fitting. */
+/* mockUp core: settings, state, helpers, WellSky data loading, repeating-shift details, schedule fitting. */
 'use strict';
 var MK_LOADED = window.MK_LOADED = window.MK_LOADED || [];
 var DEFAULT_WELLSKY = 'https://stonebridgesouth.clearcareonline.com';
 var APP_URL = location.origin + location.pathname;
 var EMBEDDED = new URLSearchParams(location.search).get('embed') === '1';
 var BOOKMARK_VERSION = 2;
+var BM_REC = 4;
 var POOL_SIZE = 6;
 var HOURS_LIMIT = 38;
 var MIN_HOURS = 1;
@@ -15,6 +16,7 @@ var EDIT_LAST = 23 * 60 + 45;
 var REGIONS = ['Utah County', 'Salt Lake County', 'Weber/Davis/Logan'];
 var WEEK_OPTIONS = [{ n: 0, name: 'This week' }, { n: 1, name: 'Next week' }, { n: 2, name: 'Two weeks out' }];
 var DEFAULT_WEEKS = 1;
+var ONGOING_WEEKS = 1;
 var HIDDEN_FROM_LIST = ['Arya Caregiver'];
 var LIST_COLS = ['caregiver', 'rating', 'email', 'mobile', 'location', 'home', 'city', 'work', 'job', 'clients',
  'eligible-to-rehire', 'deactivation-reason', 'care-manager', 'profile-id', 'careacademy-status'];
@@ -22,12 +24,13 @@ var DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var STEPS = ['select', 'build', 'review', 'ready'];
 var STEP_LABELS = { select: 'Select', build: 'Build', review: 'Review', ready: 'Ready' };
-var KEY_TITLE = 'MockUp key';
+var KEY_TITLE = 'mockUp key';
 var $ = function (id) { return document.getElementById(id); };
 var state = {
  parentOrigin: null, wellskyOrigin: DEFAULT_WELLSKY, bmVersion: 0, connected: false, started: false, loadError: '',
- weeks: DEFAULT_WEEKS, caregivers: [], cgById: {}, week: null,
+ weeks: DEFAULT_WEEKS, ongoing: false, caregivers: [], cgById: {}, week: null,
  existingByCg: {}, shiftById: {}, opens: [], clients: {}, info: {}, infoBusy: {}, infoDone: 0, infoTotal: 0,
+ rec: {}, recBusy: {}, recDone: 0, recTotal: 0, gen: 0, splits: {}, openKind: 'all', cgKind: 'all',
  dataReady: false, step: 'select', picked: [], plan: {}, edits: {}, gone: {}, keyReport: null, keyMsg: '',
  area: REGIONS[0], multi: false, activeCg: null, editing: null, flash: '', scroll: {}
 };
@@ -228,6 +231,19 @@ function evtTimes(sAttr, eAttr) {
  return { start: s.min, end: end };
 }
 function byStart(a, b) { return (a.start == null ? 1e9 : a.start) - (b.start == null ? 1e9 : b.start); }
+/* A repeating shift keeps ONE event id for every day it happens. The first day keeps the plain id (so older keys still
+   match); a second day of the same id in the same week gets the date added ("o123-20270113").
+   The same tile drawn twice (same id AND same start, e.g. a shift that runs past midnight) is only counted once, as before. */
+function uniqueId(byId, prefix, eid, iso, rs) {
+ var seen = byId.__seen || (Object.defineProperty(byId, '__seen', { value: {}, enumerable: false }), byId.__seen);
+ var k = prefix + eid + '|' + rs;
+ if (seen[k]) { return ''; }
+ seen[k] = 1;
+ var id = prefix + eid;
+ if (!byId[id]) { return id; }
+ id = prefix + eid + '-' + iso.replace(/-/g, '');
+ return byId[id] ? '' : id;
+}
 function parseWeek(html) {
  var doc = new DOMParser().parseFromString(html, 'text/html');
  var rows = doc.querySelectorAll('tr.sched_row');
@@ -247,20 +263,21 @@ function parseWeek(html) {
     var cl = ' ' + ev.className + ' ';
     if (/ CANCELLED/.test(cl)) { return; }
     var eid = ev.getAttribute('data-event-id') || '';
-    if (!eid) { return; }
-    var t = evtTimes(ev.getAttribute('data-start'), ev.getAttribute('data-end'));
+    if (!/^\d+$/.test(eid)) { return; }
+    var rs = ev.getAttribute('data-start') || '', re = ev.getAttribute('data-end') || '';
+    var t = evtTimes(rs, re);
     var cgLink = ev.querySelector('a.name[href*="/caregivers/"]');
     var cg = cgLink ? ((cgLink.getAttribute('href') || '').match(/\/caregivers\/(\d+)/) || [])[1] : '';
     if (cl.indexOf(' OPEN_SHIFT ') > -1) {
-     var oid = 'o' + eid;
-     if (out.byId[oid]) { return; }
-     var o = { id: oid, kind: 'open', eventId: eid, date: dates[di], di: di, start: t.start, end: t.end, clientId: cid, visit: 1, visits: 1 };
+     var oid = uniqueId(out.byId, 'o', eid, dates[di], rs);
+     if (!oid) { return; }
+     var o = { id: oid, kind: 'open', eventId: eid, date: dates[di], di: di, start: t.start, end: t.end, rs: rs, re: re, clientId: cid, visit: 1, visits: 1 };
      out.byId[oid] = o;
      out.opens.push(o);
     } else if (cg) {
-     var sid = 'e' + eid;
-     if (out.byId[sid]) { return; }
-     var s = { id: sid, kind: 'existing', eventId: eid, cg: cg, date: dates[di], di: di, start: t.start, end: t.end, clientId: cid };
+     var sid = uniqueId(out.byId, 'e', eid, dates[di], rs);
+     if (!sid) { return; }
+     var s = { id: sid, kind: 'existing', eventId: eid, cg: cg, date: dates[di], di: di, start: t.start, end: t.end, rs: rs, re: re, clientId: cid };
      out.byId[sid] = s;
      (out.existing[cg] = out.existing[cg] || []).push(s);
     }
@@ -315,6 +332,66 @@ async function ensureInfo(ids, onProgress) {
   if (onProgress) { onProgress(); }
  });
 }
+/* ---------- Repeating shifts ----------
+   WellSky's shift pop-up (the same one the weekly page opens) says whether a shift repeats:
+   GET /dashboard/bubble/?id=EVENT&type=shift&start=DATA-START&end=DATA-END&view_by=caregiver
+   -> JSON with shift_id, repeats (true = part of a series), parent_shift_id (set on a day split off a series) and
+   bubble_html ("Repeats weekly ... until Feb 19, 2027"). Read-only; needs bookmark version 4. */
+function recOk() { return state.bmVersion >= BM_REC; }
+function recOf(s) { return s ? (state.rec[s.id] || null) : null; }
+function isOng(s) { var r = recOf(s); return !!(r && r.repeats); }
+function bubblePath(s) {
+ return '/dashboard/bubble/?id=' + s.eventId + '&type=shift&start=' + encodeURIComponent(s.rs) + '&end=' + encodeURIComponent(s.re) + '&view_by=caregiver';
+}
+function monIso(mon, d, y) { var i = MONTHS.indexOf(mon); return i < 0 ? '' : y + '-' + pad(i + 1) + '-' + pad(Number(d)); }
+function parseBubble(text, eventId) {
+ var j = parseJSON(text);
+ if (!j || typeof j !== 'object' || String(j.shift_id) !== String(eventId) || typeof j.repeats !== 'boolean') { return null; }
+ var t = typeof j.bubble_html === 'string' ? clean(htmlRoot(j.bubble_html).textContent) : '';
+ var ev = t.match(/Repeats\s+([a-z]+)/i), un = t.match(/until\s+([A-Z][a-z]{2})[a-z]*\.?\s+(\d{1,2}),\s+(\d{4})/);
+ return { repeats: j.repeats, parent: j.parent_shift_id ? String(j.parent_shift_id) : '', every: ev ? ev[1].toLowerCase() : '', until: un ? monIso(un[1], un[2], un[3]) : '' };
+}
+function repText(s) {
+ var r = recOf(s);
+ if (!r || !r.repeats) { return ''; }
+ var every = r.every === 'daily' ? 'Every day' : (r.every === 'monthly' ? 'Every month' : 'Every week');
+ return every + (r.until ? ' until ' + monthDay(r.until) : '');
+}
+async function loadRec(list, onProgress) {
+ if (!recOk()) { return; }
+ var gen = state.gen;
+ var todo = (list || []).filter(function (s) { return s && s.rs && s.re && !state.rec[s.id] && !state.recBusy[s.id]; });
+ if (!todo.length) { return; }
+ todo.forEach(function (s) { state.recBusy[s.id] = true; });
+ state.recTotal += todo.length;
+ await pool(todo, POOL_SIZE, async function (s) {
+  var got = null;
+  for (var a = 0; a < 2 && !got; a++) {
+   try {
+    var r = await wsGet(bubblePath(s));
+    if (r.status === 200) { got = parseBubble(r.text, s.eventId); }
+   } catch (e) { got = null; }
+   if (!got && a === 0) { await sleep(500); }
+  }
+  if (gen !== state.gen) { return; }
+  state.rec[s.id] = got || { failed: true };
+  delete state.recBusy[s.id];
+  state.recDone++;
+  if (onProgress) { onProgress(); }
+ });
+}
+var recProgress = (function () {
+ var t = null;
+ return function () {
+  clearTimeout(t);
+  t = setTimeout(function () { if (typeof refreshView === 'function') { refreshView(); } }, 300);
+ };
+})();
+function recStatus() {
+ if (!recOk()) { return ''; }
+ if (state.recDone < state.recTotal) { return ' Checking which shifts repeat: ' + state.recDone + ' of ' + state.recTotal + '.'; }
+ return state.recTotal ? ' Repeating (ongoing) shifts are marked in purple.' : '';
+}
 function openClientIds() {
  var seen = {};
  state.opens.forEach(function (o) { seen[o.clientId] = 1; });
@@ -325,6 +402,17 @@ function pickedExistingClientIds() {
  state.picked.forEach(function (cg) { (state.existingByCg[cg] || []).forEach(function (s) { seen[s.clientId] = 1; }); });
  return Object.keys(seen);
 }
+function pickedExistingShifts() {
+ var out = [];
+ state.picked.forEach(function (cg) { out = out.concat(state.existingByCg[cg] || []); });
+ return out;
+}
+function clearMocks() {
+ state.plan = {};
+ state.edits = {};
+ state.gone = {};
+ state.keyReport = null;
+}
 async function loadAll() {
  state.dataReady = false;
  state.loadError = '';
@@ -332,25 +420,29 @@ async function loadAll() {
  state.caregivers = res[0].list;
  state.cgById = res[0].by;
  var wk = res[1];
+ state.gen++;
  state.week = { dates: wk.dates };
  state.existingByCg = wk.existing;
  state.shiftById = wk.byId;
  state.opens = wk.opens;
  state.clients = wk.clients;
  state.picked = state.picked.filter(function (id) { return state.cgById[id]; });
- state.plan = {};
- state.edits = {};
- state.gone = {};
- state.keyReport = null;
+ clearMocks();
  state.info = {};
  state.infoBusy = {};
  state.infoDone = 0;
  state.infoTotal = openClientIds().length;
+ state.rec = {};
+ state.recBusy = {};
+ state.recDone = 0;
+ state.recTotal = 0;
+ state.splits = {};
 }
 async function loadOpenInfo() {
  var ids = openClientIds();
  state.infoDone = 0;
  state.infoTotal = ids.length;
+ loadRec(state.opens, recProgress);
  await ensureInfo(ids, function () { state.infoDone++; if (state.step === 'select') { refreshSelect(); } });
  state.dataReady = true;
 }
@@ -500,12 +592,21 @@ function fitDay(items) {
 function getEdit(cg, id) { return state.edits[cg] && state.edits[cg][id] ? state.edits[cg][id] : null; }
 function setEdit(cg, id) {
  state.edits[cg] = state.edits[cg] || {};
- state.edits[cg][id] = state.edits[cg][id] || { time: null, hp: false };
+ state.edits[cg][id] = state.edits[cg][id] || { time: null, hp: false, ong: false };
  return state.edits[cg][id];
 }
 function tidyEdit(cg, id) {
  var e = getEdit(cg, id);
- if (e && !e.time && !e.hp) { delete state.edits[cg][id]; }
+ if (e && !e.time && !e.hp && !e.ong) { delete state.edits[cg][id]; }
+}
+/* An added shift is "ongoing" (the caregiver takes the whole series from that day on) when WellSky says it repeats AND
+   either mockUp is in Ongoing mode or "Add ongoing" was ticked on Review. Otherwise only that one day is assigned. */
+function wantsOngoing(cg, id) {
+ var s = shiftOf(id);
+ if (!s || s.kind !== 'open' || !isOng(s) || !recOk()) { return false; }
+ if (state.ongoing) { return true; }
+ var e = getEdit(cg, id);
+ return !!(e && e.ong);
 }
 function derive(cg) {
  ensurePlan(cg);
@@ -521,7 +622,7 @@ function derive(cg) {
   var times = fitDay(fitItems);
   var rows = ids.map(function (id, pos) {
    var s = shiftOf(id), ed = getEdit(cg, id);
-   return { id: id, shift: s, pos: pos, time: times[id] || null, edited: !!(ed && ed.time), hp: !!(ed && ed.hp && s.kind === 'open') };
+   return { id: id, shift: s, pos: pos, time: times[id] || null, edited: !!(ed && ed.time), hp: !!(ed && ed.hp && s.kind === 'open'), ong: wantsOngoing(cg, id), rec: isOng(s) };
   });
   var timed = rows.filter(function (r) { return r.time; }).sort(function (a, b) { return (a.time.start - b.time.start) || (a.pos - b.pos); });
   rows.filter(function (r) { return !r.time; }).forEach(function (r) { timed.splice(Math.min(r.pos, timed.length), 0, r); });
