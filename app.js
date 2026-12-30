@@ -8,7 +8,7 @@
   /* Sections, in the order they appear. All of them start closed. */
   var GROUPS = [
     { id: 'scheduling', name: 'Scheduling', blurb: 'Caregiver texting and schedule planning.' },
-    { id: 'ops', name: 'Ops', blurb: 'Billing, payroll and backups.' }
+    { id: 'ops', name: 'Ops', blurb: 'Billing, payroll, eligibility and backups.' }
   ];
 
   /* Tools, in the order they appear inside their section. */
@@ -83,6 +83,18 @@
         'Reads only. Never changes WellSky',
         'Updates one file: WS TimeMachine.xlsx',
         'Previous week, this week and the next 4 weeks'
+      ]
+    },
+    {
+      id: 'eligcheck',
+      group: 'ops',
+      name: 'eligCheck',
+      tagline: 'Medicaid eligibility lookups for ELT and PRISM',
+      path: 'eligcheck/',
+      points: [
+        'Click it on ELT or PRISM and it opens the right tool for that site.',
+        'Looks up a whole list of Medicaid IDs and flags the ones that need a second look.',
+        'Saves a CSV (ELT) or a tracking-sheet XLSX and a zip of PDFs (PRISM). Reads only.'
       ]
     }
   ];
@@ -172,9 +184,8 @@
     pill.addEventListener('click', function (e) {
       e.preventDefault();
       if (pill.getAttribute('aria-disabled') === 'true') { setStatus('Still preparing this bookmark. Try again in a moment.'); return; }
-      setStatus('Drag this button to your bookmarks bar, then click it while you are on a WellSky page.');
+      setStatus('Drag this button to your bookmarks bar, then click it while you are on the site the tool works with.');
     });
-
     copyBtn.addEventListener('click', async function () {
       if (!code) { return; }
       var ok = await copyText(code);
