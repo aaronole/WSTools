@@ -1,4 +1,4 @@
-/* MockUp file writers: one-page-per-caregiver PDF, and .xlsx read/write (no libraries). */
+/* mockUp file writers: one-page-per-caregiver PDF, and .xlsx read/write (no libraries). */
 'use strict';
 var PDF_W = 792, PDF_H = 612, PDF_M = 30;
 var W_REG = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
@@ -293,7 +293,7 @@ async function unzip(buf) {
    var data = u8.subarray(f.lho + 30 + ln + le, f.lho + 30 + ln + le + f.csize);
    if (f.method === 0) { return data; }
    if (f.method === 8) { return inflateRaw(data); }
-   throw new Error('That .xlsx file uses a compression method MockUp cannot read.');
+   throw new Error('That .xlsx file uses a compression method mockUp cannot read.');
   }
  };
 }
