@@ -1,8 +1,10 @@
-/* MockUp bookmarklet (version 4): runs on the WellSky page, not in this app. It is turned into text, so it must stay self-contained. */
+/* mockUp bookmarklet (version 4): runs on the WellSky page, not in this app. It is turned into text, so it must stay self-contained.
+   v4: reads the shift pop-up (does a shift repeat?) and allows the two writes WellSky uses for repeating shifts
+   (split off one day; start a new series from a day). */
 'use strict';
 function mkBookmarklet(APP) {
  if (!/clearcareonline\.com$/i.test(location.hostname)) {
-  alert('Open WellSky first, then click MockUp.');
+  alert('Open WellSky first, then click mockUp.');
   return;
  }
  if (window.__mkCleanup) { window.__mkCleanup(); }
@@ -11,13 +13,12 @@ function mkBookmarklet(APP) {
  wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(11,33,42,.6);display:flex;align-items:center;justify-content:center;padding:2vh 2vw;box-sizing:border-box;';
  var frame = document.createElement('iframe');
  frame.src = APP + (APP.indexOf('?') > -1 ? '&' : '?') + 'embed=1';
- frame.title = 'MockUp';
+ frame.title = 'mockUp';
  frame.style.cssText = 'width:100%;height:100%;max-width:1500px;border:0;border-radius:16px;background:#F0F6F8;box-shadow:0 24px 70px rgba(0,0,0,.4);';
  wrap.appendChild(frame);
  document.body.appendChild(wrap);
  var prevOverflow = document.documentElement.style.overflow;
  document.documentElement.style.overflow = 'hidden';
- window.__mkKeepAlive = { count: 0, log: [] };
  function post(msg) { if (frame.contentWindow) { frame.contentWindow.postMessage(msg, appOrigin); } }
  function hello() { post({ type: 'mk-hello', origin: location.origin, version: 4 }); }
  function cleanup() {
@@ -31,27 +32,10 @@ function mkBookmarklet(APP) {
  window.__mkCleanup = cleanup;
  frame.addEventListener('load', hello);
  document.addEventListener('keydown', onKey);
- /* WellSky logs you out after 30 idle minutes, counted by its own script on this page. Clicks inside MockUp happen in
-  a frame and never reach this page, so MockUp tells us (mk-activity) and we reset that idle clock. It sends nothing to WellSky. */
- function poke(note) {
-  var how;
-  try {
-   var ss = window.sessionSecurity;
-   if (ss && typeof ss.activity === 'function') { ss.activity(); how = 'sessionSecurity.activity'; }
-   else { document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true })); how = 'mousemove event'; }
-  } catch (err) { how = 'failed ' + String((err && err.message) || err).replace(/[^\w .:,\-]/g, '').slice(0, 40); }
-  var box = window.__mkKeepAlive;
-  if (!box) { return; }
-  box.count++;
-  var n = String(note || '').replace(/[^\w .:,\-]/g, '').slice(0, 60);
-  if (n !== 'user') {
-   box.log.push(new Date().toLocaleTimeString() + '  ' + n + '  ->  ' + how);
-   if (box.log.length > 40) { box.log.shift(); }
-  }
- }
  var ALLOWED = [
   /^\/caregivers\/json\?[A-Za-z0-9_%.\-=&,+*]*$/,
   /^\/dashboard\/live\/weekly\/\?weeks=[012]&reloading=true$/,
+  /^\/dashboard\/bubble\/\?id=\d+&type=shift&start=[0-9A-Za-z%.\-]+&end=[0-9A-Za-z%.\-]+&view_by=caregiver$/,
   /^\/activity\/send-email\/\?open=true&loadRecipientsSeparately=false&ids=\d+&method=both$/,
   /^\/scheduling\/edit-shift\/\d+\/\d+\/\?start=\d{12}&end=\d{12}$/,
   /^\/scheduling\/client-rate-info\/\d+\/\?_from=\d{2}\/\d{2}\/\d{4}&_to=\d{2}\/\d{2}\/\d{4}&shift=\d+$/,
@@ -60,6 +44,8 @@ function mkBookmarklet(APP) {
  ];
  var CITY = /^([A-Za-z][A-Za-z .'\-]{1,40}),\s*[A-Z]{2}\s+\d{5}(-\d{4})?$/;
  var NAME_OK = /^[A-Za-z0-9_\-]{1,60}$/;
+ var MDY = /^\d{2}\/\d{2}\/\d{4}$/;
+ var CLOCK = /^\d{2}:\d{2} (AM|PM)$/;
  function csrf() {
   var m = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
   if (m) { return decodeURIComponent(m[1]); }
@@ -70,7 +56,11 @@ function mkBookmarklet(APP) {
  /* The only things this bookmarklet may WRITE (each one is checked field by field):
   upload  = one PDF into a caregiver's Files
   message = one text message (SMS only) with at most one attached file
-  shift   = one edit of one shift (WellSky's own conflict, overtime and authorization checks are never overridden) */
+  shift   = one edit of one shift that does NOT repeat (frequency 10)
+  clone   = split ONE day off a repeating shift (WellSky's "Edit this shift"); no fields
+  slice   = end a repeating shift before one day and start a new series from that day ("Edit this shift and all following")
+  series  = one edit of a repeating series that assigns a caregiver (frequency 1-3)
+  WellSky's own conflict, overtime and authorization warnings are never overridden. */
  async function write(msg) {
   var kind = String(msg.kind || ''), path = String(msg.path || ''), token = csrf();
   need(token, 'Could not find the WellSky security token. Reload WellSky and try again.');
@@ -81,6 +71,13 @@ function mkBookmarklet(APP) {
    return [String(p[0]), String(p[1])];
   });
   function vals(n) { return pairs.filter(function (p) { return p[0] === n; }).map(function (p) { return p[1]; }); }
+  function urlBody() {
+   var body = new URLSearchParams();
+   body.append('csrfmiddlewaretoken', token);
+   pairs.forEach(function (p) { if (p[0] !== 'csrfmiddlewaretoken') { body.append(p[0], p[1]); } });
+   headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
+   return body.toString();
+  }
   var headers = { 'Accept': '*/*', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRFToken': token };
   var init = { method: 'POST', credentials: 'include', headers: headers };
   var fd;
@@ -109,18 +106,32 @@ function mkBookmarklet(APP) {
    fd.append('csrfmiddlewaretoken', token);
    pairs.forEach(function (p) { fd.append(p[0], p[1]); });
    init.body = fd;
-  } else if (kind === 'shift') {
+  } else if (kind === 'shift' || kind === 'series') {
    var m = path.match(/^\/scheduling\/edit-shift\/(\d+)\/(\d+)\/$/);
    need(m, 'Blocked request: ' + path);
    need(vals('client')[0] === m[1] && vals('shift')[0] === m[2], 'Blocked request: shift does not match.');
    pairs.forEach(function (p) {
     need(!/^override_/.test(p[0]) || p[1] === 'False', 'Blocked request: WellSky\u2019s warnings may not be overridden.');
    });
-   var body = new URLSearchParams();
-   body.append('csrfmiddlewaretoken', token);
-   pairs.forEach(function (p) { if (p[0] !== 'csrfmiddlewaretoken') { body.append(p[0], p[1]); } });
-   headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
-   init.body = body.toString();
+   var fq = vals('frequency');
+   if (kind === 'shift') {
+    need(fq.length === 1 && fq[0] === '10', 'Blocked request: this shift repeats.');
+   } else {
+    var ru = vals('repeat_until');
+    need(fq.length === 1 && /^[123]$/.test(fq[0]), 'Blocked request: not a repeating shift.');
+    need(ru.length <= 1 && (ru.join('') === '' || MDY.test(ru[0])), 'Blocked request: series end date.');
+    need(vals('caregiver').length === 1 && /^\d+$/.test(vals('caregiver')[0]), 'Blocked request: a series edit must assign a caregiver.');
+   }
+   init.body = urlBody();
+  } else if (kind === 'clone') {
+   need(/^\/scheduling\/create-clone\/\d+\/\?original_date=\d{2}\/\d{2}\/\d{4}$/.test(path), 'Blocked request: ' + path);
+   need(pairs.length === 0, 'Blocked request: extra fields.');
+   init.body = urlBody();
+  } else if (kind === 'slice') {
+   need(/^\/scheduling\/slice-shift\/\d+\/$/.test(path), 'Blocked request: ' + path);
+   need(pairs.map(function (p) { return p[0]; }).join(',') === 'start_time,end_time,start_date,end_date,timezone', 'Blocked request: fields.');
+   need(CLOCK.test(vals('start_time')[0]) && CLOCK.test(vals('end_time')[0]) && MDY.test(vals('start_date')[0]) && MDY.test(vals('end_date')[0]) && vals('timezone')[0] === '', 'Blocked request: bad values.');
+   init.body = urlBody();
   } else {
    throw new Error('Blocked request.');
   }
@@ -164,7 +175,6 @@ function mkBookmarklet(APP) {
   var msg = e.data || {};
   if (msg.type === 'mk-ready') { hello(); return; }
   if (msg.type === 'mk-close') { cleanup(); return; }
-  if (msg.type === 'mk-activity') { poke(msg.note); return; }
   if (msg.type !== 'mk-request' && msg.type !== 'mk-client' && msg.type !== 'mk-write') { return; }
   var out = { type: 'mk-response', id: msg.id };
   try {
