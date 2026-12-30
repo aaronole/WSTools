@@ -1,0 +1,89 @@
+/* eligCheck - styles used only by this tool. Shared styles (cards, buttons, chips, tables, pills) live in ../style.css. */
+
+/* ---------- Header ---------- */
+.topbar-actions { display: flex; align-items: center; gap: 10px; flex: none; }
+.site-badge {
+  display: inline-block;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .16);
+  border: 1px solid rgba(255, 255, 255, .3);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* ---------- Layout ---------- */
+.site { display: flex; flex-direction: column; gap: 16px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.card > .actions:not(:first-child) { margin-top: 4px; }
+.hint.inline { margin: 0; }
+.card h2 .muted { font-size: 14px; }
+ul.plain-list { margin: 6px 0 0; padding-left: 20px; }
+ul.plain-list li { margin: 4px 0; }
+.about-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.about-grid h3 { margin: 0; font-size: 15px; color: var(--accent-text); }
+
+/* ---------- Forms (the shared sheet styles date inputs and textareas) ---------- */
+.field input[type="number"],
+.field input[type="text"] {
+  font: inherit;
+  font-size: 15px;
+  padding: 9px 12px;
+  min-width: 170px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+}
+.field input[type="number"]:hover,
+.field input[type="text"]:hover { border-color: var(--brand-400); }
+.field input[type="number"] { max-width: 170px; }
+.site textarea { min-height: 150px; }
+textarea.diagbox { min-height: 140px; margin: 12px 0 0; }
+
+/* ---------- Tables ---------- */
+.table-scroll { max-height: 340px; overflow: auto; }
+.table-wrap + .empty, .empty + .hint { margin-top: 10px; }
+.table-wrap { margin-bottom: 4px; }
+.fix-table td { vertical-align: middle; }
+.cell-input {
+  font: inherit;
+  font-size: 13.5px;
+  width: 100%;
+  min-width: 110px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+}
+.cell-input:hover { border-color: var(--brand-400); }
+.cell-input:focus-visible { outline: 3px solid var(--brand-300); outline-offset: 1px; }
+.qnote { color: var(--warn-text); min-width: 180px; }
+table.report td.num { width: 44px; color: var(--muted); }
+.res-Yes { color: var(--ok); font-weight: 700; }
+.res-No { color: var(--bad); font-weight: 700; }
+.res-Check { color: var(--warn-text); font-weight: 700; }
+.res-Yes[title], .res-No[title], .res-Check[title] { cursor: help; }
+@media (prefers-color-scheme: dark) {
+  .res-Check { color: var(--warn-text); }
+}
+
+/* ---------- Counts and messages ---------- */
+.pills { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
+.pills:empty { display: none; }
+.progress-wrap:has(.progress-text:empty) .progress-text { display: none; }
+.status-line.notice { margin: 12px 0 0; }
+.status-line:not(.notice) { margin-top: 12px; }
+
+/* ---------- Embedded (inside ELT / PRISM) ---------- */
+body.embedded .about-grid { grid-template-columns: 1fr; }
+
+@media (max-width: 640px) {
+  .topbar-actions { gap: 6px; }
+  .site-badge { display: none; }
+  .field input[type="number"], .field input[type="text"] { min-width: 0; width: 100%; max-width: none; }
+  .table-scroll { max-height: 300px; }
+}
