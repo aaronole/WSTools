@@ -1,12 +1,13 @@
 /* eligCheck - PRISM (prism.health.utah.gov) Member Eligibility Inquiry.
    Looks up a list of Medicaid IDs, works out whether each client is eligible and who the payer is, compares that with the
-   payer on file, and makes (1) an XLSX in the tracking sheet's own layout and (2) a zip with each eligible client's printout. */
+   payer on file, and makes (1) an XLSX in the tracking sheet's own layout, (2) a zip with each eligible client's printout,
+   and (3) an email to the scheduling team listing the clients who are not eligible. */
 (function () {
   'use strict';
   var EC = window.EligCheck, F = EC.files;
   var $ = EC.$, clean = EC.clean, uniq = EC.uniq, cut = EC.cut, pl = EC.pl, pad2 = EC.pad2, MONTHS = EC.MONTHS;
   var padId = EC.padId, stripSD = EC.stripSD, HAS_SD = EC.HAS_SD, maskId = EC.maskId, shapeOf = EC.shapeOf, sleep = EC.sleep;
-  var VERSION = 'v4';
+  var VERSION = 'v5';
 
   /* ===================================================================== settings you may want to change */
   var PROVIDER_ID = '1417341777';            /* Servicing Provider NPI / Provider ID */
@@ -29,15 +30,27 @@
     var t = clean(raw), m = PAYER_MAP.filter(function (x) { return x.match.test(t); })[0];
     return { raw: t, show: m ? m.show : t, sheet: m ? m.sheet : t };
   }
+  /* The "Send Eligibility Update" email */
+  var EMAIL_TO = 'scheduling@stonebridgesouth.com';
+  var EMAIL_CC = ['sarah.johnson@forged2gether.com', 'lean.fajardo@forged2gether.com'];
+  var EMAIL_SUBJECT = 'Eligibility Update for';   /* the service month is added after this */
+  var EMAIL_DWS_LINE = 'Clients will need to call Department of Workforce Services to discuss their eligibility, 801-526-0950.';
+  var EMAIL_FIRST_RUN_MAX = 5;     /* up to this many rows already carrying Eligible + Date Checked still counts as the first run of the month */
+  var SPEND_RE = /spend\s*-?\s*down/i;
+  var NUM_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen',
+    'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
 
   /* ===================================================================== state */
   var rows = [], ncol = 9;
   var running = false, stopFlag = false, runInfo = null, ctxFailed = false, ctxDiag = null;
   var filters = { inelig: false, newp: false };
+  var onlyInelig = false;          /* the "Only check ineligible clients" box */
   var started = false;
-  var isCheck = function (r) { return !!(r.res && r.res.eligible === 'Check'); };
-  var inQueue = function (r) { return !r.res || isCheck(r); };
-  var hasPdf = function (r) { return !!(r.res && r.res.eligible === 'Yes' && r.cap); };
+  function isCheck(r) { return !!(r.res && r.res.eligible === 'Check'); }
+  /* with "Only check ineligible clients" on, rows already marked Yes (with a date) are left alone and not looked up */
+  function skipped(r) { return onlyInelig && !r.res && r.pre.elig === 'Yes' && r.pre.hasDate; }
+  function inQueue(r) { return (!r.res && !skipped(r)) || isCheck(r); }
+  function hasPdf(r) { return !!(r.res && r.res.eligible === 'Yes' && r.cap); }
 
   /* ===================================================================== payer comparison */
   var PSTOP = ['of', 'the', 'inc', 'llc', 'co', 'corp', 'and', 'utah', 'ut'];
@@ -59,7 +72,8 @@
 
   /* ===================================================================== input: the tracking sheet's rows */
   /* The sheet has 9 columns (sometimes a 10th with an occasional entry), always in the same order, and the header row is
-     not copied with the data. Inputs are taken from those positions; every column is carried through to the output. */
+     not copied with the data. Inputs are taken from those positions; every column is carried through to the output.
+     "pre" remembers what the pasted row already said about eligibility, so it can be skipped or compared later. */
   function buildRows(grid) {
     if (!grid.length) { throw new Error('No rows found. Paste the rows from your tracking sheet.'); }
     var h0 = grid[0].map(function (c) { return clean(c).toLowerCase(); });
@@ -78,10 +92,12 @@
       var id = padId(raw);
       c[COL.id] = id;
       var first = stripSD(c[COL.first]), last = stripSD(c[COL.last]);
+      var pe = clean(c[COL.ok]), pd = clean(c[COL.date]);
       return {
         n: k + 1, cells: c, first: first, last: last, id: id, padded: id !== raw,
         sd: first !== clean(c[COL.first]) || last !== clean(c[COL.last]),
-        onFile: clean(c[COL.cur]) || clean(c[COL.ep]), res: null, cap: null, tr: null, qtr: null
+        onFile: clean(c[COL.cur]) || clean(c[COL.ep]), res: null, cap: null, tr: null, qtr: null,
+        pre: { elig: /^y/i.test(pe) ? 'Yes' : (/^n/i.test(pe) ? 'No' : ''), hasDate: !!pd, filled: !!pe && !!pd }
       };
     });
     return { rows: out, hasHeader: hasHeader, ncol: n };
@@ -324,7 +340,7 @@
     var ready = !!(rr.ok && cap && cap.g1 && cap.g1.heads.length >= 3 && (cap.g1.data.length || cap.g1.noRec));
     if (!ready) {
       var info = rr.info || {};
-      function summ(g) { return g ? { heads: g.heads.length, rows: g.data.length, noRec: !!g.noRec } : null; }
+      var summ = function (g) { return g ? { heads: g.heads.length, rows: g.data.length, noRec: !!g.noRec } : null; };
       info.g1 = cap ? summ(cap.g1) : null; info.g2 = cap ? summ(cap.g2) : null;
       dg.grid = info;
       return fail('Benefit grid did not load in time (waited ' + Math.round((info.waitedMs || 0) / 1000) + 's)', true);
@@ -342,6 +358,8 @@
     var out;
     try { out = classify(row, data); } catch (e) { dg.err = String((e && e.message) || e).slice(0, 120); return fail('Parse error: ' + dg.err, true); }
     if (out.eligible === 'Yes') { out.cap = data; }
+    /* does PRISM itself mention a spenddown for this client? (the benefit plan rows or a message on the page) */
+    if (out.eligible === 'No') { out.spend = SPEND_RE.test(data.g1.data.map(function (r) { return r.join(' '); }).join(' ') + ' ' + msgs.join(' ')); }
     return out;
   }
 
@@ -461,8 +479,9 @@
 
   /* ===================================================================== the XLSX output row */
   /* Same columns as the pasted row. Only the payer columns (when the payer changed), Eligible and the date checked are
-     replaced, and only for clients that now have a Yes or No result. The payer goes in as the spreadsheet name
-     (PAYER_MAP "sheet"); the date checked is the day the lookup was actually run, whatever the service date is. */
+     replaced, and only for clients that now have a Yes or No result (skipped and unresolved rows stay exactly as pasted).
+     The payer goes in as the spreadsheet name (PAYER_MAP "sheet"); the date checked is the day the lookup was actually
+     run, whatever the service date is. */
   function outputRow(r) {
     var c = r.cells.slice(), x = r.res, done = !!(x && (x.eligible === 'Yes' || x.eligible === 'No')), ser = 0;
     if (done) {
@@ -477,6 +496,75 @@
       if ((i === COL.dob || i === COL.date) && v) { var q = EC.parseMDY(v); if (q) { return { d: EC.serial(q.y, q.m, q.d) }; } }
       return v;
     });
+  }
+
+  /* ===================================================================== the eligibility update email */
+  /* The clients listed are the ones whose Eligible column will say No in the XLSX: the result of this run where there is one,
+     otherwise what was pasted. "Reason" comes from PRISM first (a spenddown mentioned there), then from (SD) in the pasted
+     name, otherwise "not sure". */
+  function finalElig(r) {
+    var x = r.res;
+    return x && (x.eligible === 'Yes' || x.eligible === 'No') ? x.eligible : r.pre.elig;
+  }
+  function reasonFor(r) {
+    if (r.res && r.res.eligible === 'No' && r.res.spend) { return 'spenddown'; }
+    if (HAS_SD.test(r.cells[COL.first]) || HAS_SD.test(r.cells[COL.last])) { return 'PRISM does not say but usually spenddown'; }
+    return 'not sure';
+  }
+  function numWord(n) { var w = n <= 20 ? NUM_WORDS[n] : String(n); return w.charAt(0).toUpperCase() + w.slice(1); }
+  function byName(a, b) {
+    var o = { sensitivity: 'base' };
+    return a.last.localeCompare(b.last, 'en', o) || a.first.localeCompare(b.first, 'en', o) || a.n - b.n;
+  }
+
+  function emailModel() {
+    var sd = serviceDate(), month = MONTHS[sd.m - 1], asOf = EC.todayMDY().slice(0, 5);
+    var list = rows.filter(function (r) { return finalElig(r) === 'No'; }).sort(byName)
+      .map(function (r) { return { name: clean(r.first + ' ' + r.last), reason: reasonFor(r) }; });
+    var prefilled = rows.filter(function (r) { return r.pre.filled; }).length;
+    var firstRun = prefilled <= EMAIL_FIRST_RUN_MAX;
+    var became = rows.filter(function (r) { return r.pre.elig === 'No' && r.res && r.res.eligible === 'Yes'; }).length;
+    var newlyNo = rows.filter(function (r) { return r.pre.elig === 'Yes' && r.res && r.res.eligible === 'No'; }).length;
+
+    var tail = list.length ? 'Clients not eligible for ' + month + ' as of ' + asOf + ':' : 'All clients are eligible for ' + month + ' as of ' + asOf + '.';
+    var header = tail;
+    if (!firstRun) {
+      var lead = [];
+      if (became) { lead.push(numWord(became) + (became === 1 ? ' person became eligible!' : ' people became eligible!')); }
+      if (newlyNo) { lead.push(numWord(newlyNo) + (newlyNo === 1 ? ' person is newly not eligible.' : ' people are newly not eligible.')); }
+      header = (lead.length ? lead.join(' ') : 'No changes.') + ' ' + tail;
+    }
+    var lines = ['Hello!', '', header];
+    if (list.length) {
+      lines.push('');
+      list.forEach(function (it, i) { lines.push((i + 1) + '. ' + it.name + ' \u2013 ' + it.reason); });
+      lines.push('', EMAIL_DWS_LINE);
+    }
+    return { month: month, asOf: asOf, items: list, firstRun: firstRun, became: became, newlyNo: newlyNo, prefilled: prefilled,
+      subject: EMAIL_SUBJECT + ' ' + month, body: lines.join('\n') };
+  }
+  function mailtoHref(m) {
+    function enc(s) { return encodeURIComponent(s); }
+    return 'mailto:' + EMAIL_TO + '?cc=' + EMAIL_CC.join(',') + '&subject=' + enc(m.subject) + '&body=' + enc(m.body.replace(/\n/g, '\r\n'));
+  }
+  function updateEmail() {
+    var a = $('p-email'), note = $('p-emailnote');
+    var any = rows.some(function (r) { return r.res && (r.res.eligible === 'Yes' || r.res.eligible === 'No'); });
+    if (!any) {
+      a.removeAttribute('href'); a.setAttribute('aria-disabled', 'true'); a.tabIndex = -1;
+      a.title = 'Run the lookups first';
+      note.textContent = '';
+      return;
+    }
+    var m = emailModel();
+    a.href = mailtoHref(m); a.removeAttribute('aria-disabled'); a.removeAttribute('tabindex');
+    a.title = 'Opens a new email to ' + EMAIL_TO;
+    var parts = [m.firstRun ? 'first run of the month' : 'update'];
+    if (!m.firstRun) { parts.push(m.became + ' became eligible'); if (m.newlyNo) { parts.push(m.newlyNo + ' newly not eligible'); } }
+    parts.push(m.items.length + ' not eligible');
+    var open = rows.filter(inQueue).length;
+    if (open) { parts.push(pl(open, 'row') + ' without a result ' + (open === 1 ? 'is' : 'are') + ' counted as pasted'); }
+    note.textContent = 'Email: ' + parts.join(' \u00B7 ');
   }
 
   /* ===================================================================== screen */
@@ -499,10 +587,19 @@
     c[0].textContent = r.n;
     c[1].textContent = (r.first + ' ' + r.last).trim();
     c[2].textContent = maskId(r.id);
-    c[3].textContent = x.eligible || ''; c[3].className = x.eligible ? 'res-' + x.eligible : ''; c[3].title = x.note || '';
-    c[4].textContent = x.eligible === 'Yes' ? x.payer || '' : '';
-    c[5].textContent = x.eligible === 'Yes' ? r.onFile : '';
-    c[6].textContent = x.same || ''; c[6].className = x.same ? 'res-' + x.same : '';
+    c[4].className = ''; c[6].className = '';
+    if (skipped(r)) {
+      /* already marked Yes on the sheet: not looked up, and left exactly as pasted */
+      c[3].textContent = 'Yes'; c[3].className = 'res-skip';
+      c[3].title = 'Skipped: already marked Yes' + (clean(r.cells[COL.date]) ? ' on ' + clean(r.cells[COL.date]) : '') + '. Left as pasted.';
+      c[4].textContent = 'Skipped'; c[4].className = 'res-skip';
+      c[5].textContent = ''; c[6].textContent = '';
+    } else {
+      c[3].textContent = x.eligible || ''; c[3].className = x.eligible ? 'res-' + x.eligible : ''; c[3].title = x.note || '';
+      c[4].textContent = x.eligible === 'Yes' ? x.payer || '' : '';
+      c[5].textContent = x.eligible === 'Yes' ? r.onFile : '';
+      c[6].textContent = x.same || ''; c[6].className = x.same ? 'res-' + x.same : '';
+    }
     r.tr.hidden = !shows(r);
   }
   function keepVisible(tr) {
@@ -546,32 +643,34 @@
   function refresh() {
     var n = rows.length;
     function cnt(k) { return rows.filter(function (r) { return r.res && r.res.eligible === k; }).length; }
-    var yes = cnt('Yes'), no = cnt('No'), chk = cnt('Check'), unrun = rows.filter(function (r) { return !r.res; }).length, todo = chk + unrun;
+    var yes = cnt('Yes'), no = cnt('No'), chk = cnt('Check'), skip = rows.filter(skipped).length;
+    var unrun = rows.filter(function (r) { return !r.res && !skipped(r); }).length, todo = chk + unrun;
     var newp = rows.filter(function (r) { return r.res && r.res.same === 'No'; }).length, pdfs = rows.filter(hasPdf).length;
 
-    var done = runInfo ? runInfo.done : yes + no, total = runInfo ? runInfo.total : n;
+    var done = runInfo ? runInfo.done : yes + no + skip, total = runInfo ? runInfo.total : n;
     $('p-bar').style.width = total ? Math.round(100 * done / total) + '%' : '0%';
     $('p-progtext').textContent = runInfo ? 'Looked up ' + done + ' of ' + total + '\u2026' : '';
 
     var counts = $('p-counts');
     counts.textContent = '';
     if (n) {
-      [['Rows', n, 'pill-muted'], ['Eligible', yes, 'pill-ok'], ['Ineligible', no, 'pill-bad'], ['Check', chk, 'pill-warn'], ['Not run', unrun, 'pill-muted']].forEach(function (p) {
-        counts.appendChild(EC.el('span', { class: 'pill ' + p[2], text: p[0] + ': ' + p[1] }));
-      });
+      var pills = [['Rows', n, 'pill-muted'], ['Eligible', yes, 'pill-ok'], ['Ineligible', no, 'pill-bad'], ['Check', chk, 'pill-warn'], ['Not run', unrun, 'pill-muted']];
+      if (skip) { pills.push(['Skipped', skip, 'pill-muted']); }
+      pills.forEach(function (p) { counts.appendChild(EC.el('span', { class: 'pill ' + p[2], text: p[0] + ': ' + p[1] })); });
     }
     $('p-qtitle').textContent = '3 \u00B7 Rows to run / fix' + (n ? ' (' + todo + ')' : '');
     $('p-qwrap').classList.toggle('hidden', !todo);
     $('p-qwrap').style.opacity = running ? '.55' : '';
     $('p-qwrap').style.pointerEvents = running ? 'none' : '';
     $('p-qempty').classList.toggle('hidden', !!todo);
-    $('p-qempty').textContent = n ? 'Every row has a result. Download the XLSX or save the PDFs below.' : 'Load your rows above to get started.';
+    $('p-qempty').textContent = n ? 'Every row has a result' + (skip ? ' or was skipped' : '') + '. Download the XLSX or save the PDFs below.' : 'Load your rows above to get started.';
     $('p-run').textContent = 'Run lookups' + (todo ? ' (' + todo + ')' : '');
     $('p-run').disabled = running || !todo;
     $('p-stop').disabled = !running;
     $('p-reset').disabled = running || !(yes + no + chk);
     $('p-xlsx').disabled = !n;
     $('p-load').disabled = running;
+    $('p-only-inelig').disabled = running || !n;
     $('p-diag').disabled = !ctxFailed && !rows.some(function (r) { return r.res && r.res.diag; });
     $('p-pdf').disabled = running || !pdfs;
     $('p-pdf').textContent = 'Save PDFs' + (pdfs ? ' (' + pdfs + ')' : '');
@@ -583,6 +682,7 @@
     });
     var vis = rows.filter(function (r) { return r.res && shows(r); }).length;
     $('p-showing').textContent = filters.inelig || filters.newp ? 'Showing ' + vis + ' of ' + rows.filter(function (r) { return r.res; }).length + ' results' : '';
+    updateEmail();
   }
 
   async function loadFrom(text) {
@@ -590,11 +690,16 @@
     try {
       var out = buildRows(EC.parseDelimited(text));
       rows = out.rows; ncol = out.ncol;
+      /* any row already carrying Eligible + Date Eligibility Checked means this is not the first run of the month */
+      var checked = rows.filter(function (r) { return r.pre.filled; }).length;
+      onlyInelig = checked > 0;
+      $('p-only-inelig').checked = onlyInelig;
       $('p-body').textContent = '';
       rows.forEach(renderRow); syncQueue();
       var miss = rows.filter(function (r) { return !r.id; }).length, pad = rows.filter(function (r) { return r.padded; }).length, sd = rows.filter(function (r) { return r.sd; }).length;
-      var odd = rows.filter(function (r) { return r.id && !/^\d{10}$/.test(r.id); }).length;
+      var odd = rows.filter(function (r) { return r.id && !/^\d{10}$/.test(r.id); }).length, skip = rows.filter(skipped).length;
       $('p-loadmsg').textContent = rows.length + ' rows loaded (' + ncol + ' columns' + (out.hasHeader ? ', header row skipped' : '') + ')'
+        + (checked ? ' \u00B7 ' + checked + ' already checked this month' + (skip ? ', ' + skip + ' already eligible will be skipped' : '') : '')
         + (sd ? ' \u00B7 "(SD)" hidden on screen for ' + sd + ' names (the XLSX keeps it)' : '')
         + (pad ? ' \u00B7 ' + pad + ' IDs padded to 10 digits' : '')
         + (odd ? ' \u00B7 ' + odd + ' IDs are not 10 digits (sent as-is)' : '')
@@ -611,7 +716,7 @@
     if (!date) { say('Pick a service date first.', true); return; }
     var delay = Math.max(0.5, parseFloat($('p-delay').value) || 1);
     var todo = rows.filter(inQueue);
-    if (!todo.length) { say('Nothing to run. Every row has a result.'); return; }
+    if (!todo.length) { say('Nothing to run. Every row has a result' + (rows.some(skipped) ? ' or was skipped' : '') + '.'); return; }
     running = true; stopFlag = false; runInfo = { done: 0, total: todo.length }; say('Opening the lookup\u2026'); refresh();
     var got = await getContext();
     ctxFailed = !got.ok;
@@ -639,11 +744,11 @@
       if (n < todo.length - 1) { await sleep(delay * 1000 + Math.random() * 400); }
     }
     running = false; runInfo = null; refresh();
-    var chk = rows.filter(isCheck).length, unrun = rows.filter(function (x) { return !x.res; }).length, parts = [];
+    var chk = rows.filter(isCheck).length, unrun = rows.filter(function (x) { return !x.res && !skipped(x); }).length, parts = [];
     if (unrun) { parts.push(pl(unrun, 'row') + ' not run yet'); }
     if (chk) { parts.push(pl(chk, 'row') + ' need' + (chk === 1 ? 's' : '') + ' checking'); }
     if (stoppedBy) { say(stoppedBy + (hard || !parts.length ? '' : ' ' + parts.join(', ') + ' - see the top table.'), hard); }
-    else if (!parts.length) { say('All rows have results. Download the XLSX or save the PDFs.'); }
+    else if (!parts.length) { say('All rows have results' + (rows.some(skipped) ? ' (already-eligible rows were skipped)' : '') + '. Download the XLSX, save the PDFs, or send the update.'); }
     else { say('Run finished: ' + parts.join(', ') + '. ' + (chk ? 'Fix the highlighted rows in the top table and click Run lookups again.' : '')); }
   }
 
@@ -664,7 +769,7 @@
     var used = {}, files = [], failed = 0;
     list.forEach(function (r) {
       try {
-        function hv(k) { return (r.cap.header.filter(function (x) { return x[0].toLowerCase() === k; })[0] || [])[1] || ''; }
+        var hv = function (k) { return (r.cap.header.filter(function (x) { return x[0].toLowerCase() === k; })[0] || [])[1] || ''; };
         var rg = (r.cap.header.filter(function (x) { return /inquiry date range/i.test(x[0]); })[0] || [])[1];
         var pdf = makePdf(r, r.cap, { range: rg || dstr + ' - ' + dstr });
         var ln = nameCase(hv('last')), fn = nameCase(hv('first'));
@@ -714,7 +819,8 @@
     function cnt(k) { return rows.filter(function (r) { return r.res && r.res.eligible === k; }).length; }
     L.push('=== ELIGCHECK (PRISM) DIAGNOSTICS ===');
     L.push('tool ' + VERSION + ' | ' + browserName() + ' | page ' + ((EC.host && EC.host.path) || '?'));
-    L.push('rows ' + rows.length + ' (' + ncol + ' columns) | Yes ' + cnt('Yes') + ' | No ' + cnt('No') + ' | Check ' + cnt('Check') + ' | not run ' + rows.filter(function (r) { return !r.res; }).length);
+    L.push('rows ' + rows.length + ' (' + ncol + ' columns) | Yes ' + cnt('Yes') + ' | No ' + cnt('No') + ' | Check ' + cnt('Check') + ' | skipped ' + rows.filter(skipped).length
+      + ' | not run ' + rows.filter(function (r) { return !r.res && !skipped(r); }).length + ' | only check ineligible: ' + (onlyInelig ? 'on' : 'off'));
     var lens = {}, nonDigit = 0;
     rows.forEach(function (r) { if (!r.id) { return; } lens[r.id.length] = (lens[r.id.length] || 0) + 1; if (!/^\d+$/.test(r.id)) { nonDigit++; } });
     L.push('ID lengths loaded: ' + (Object.keys(lens).map(function (k) { return k + ' chars x' + lens[k]; }).join(', ') || 'none') + (nonDigit ? ' | IDs with non-digits: ' + nonDigit : ''));
@@ -783,6 +889,11 @@
       fr.readAsText(f);
       e.target.value = '';
     });
+    $('p-only-inelig').addEventListener('change', function () {
+      if (running) { $('p-only-inelig').checked = onlyInelig; return; }
+      onlyInelig = $('p-only-inelig').checked;
+      rows.forEach(renderRow); syncQueue(); refresh();
+    });
     $('p-run').addEventListener('click', run);
     $('p-stop').addEventListener('click', function () { stopFlag = true; say('Stopping after the current lookup\u2026'); });
     $('p-reset').addEventListener('click', async function () {
@@ -800,6 +911,7 @@
         refresh();
       });
     });
+    $('p-email').addEventListener('click', function (e) { if ($('p-email').getAttribute('aria-disabled') === 'true') { e.preventDefault(); } });
     refresh();
   }
 
