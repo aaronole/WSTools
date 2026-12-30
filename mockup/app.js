@@ -1,5 +1,16 @@
-/* MockUp screens: header and steps, Select, Build (with dragging), Review. */
+/* mockUp screens: header and steps, Select, Build (with dragging), Review. */
 'use strict';
+var KINDS = [{ k: 'all', name: 'All' }, { k: 'one', name: 'One-time' }, { k: 'ong', name: 'Ongoing' }];
+function kindChips(cur, onPick, label) {
+ var g = el('div', { class: 'chips mk-kind-chips', role: 'group', 'aria-label': label });
+ KINDS.forEach(function (x) {
+  g.appendChild(el('button', { type: 'button', class: 'chip' + (cur === x.k ? ' active' : ''), 'aria-pressed': cur === x.k ? 'true' : 'false', text: x.name,
+   onclick: function () { onPick(x.k); } }));
+ });
+ return g;
+}
+function kindMatch(kind, ong) { return kind === 'all' || (kind === 'ong' ? ong : !ong); }
+function tileOng(cg, s, id) { return s.kind === 'open' ? wantsOngoing(cg, id) : isOng(s); }
 function updateHeader() {
  var idx = STEPS.indexOf(state.step), ol = $('steps');
  clearNode(ol);
@@ -49,6 +60,7 @@ function startOver() {
  if (!confirm('Start over? This clears the caregivers you picked and every mock schedule.')) { return; }
  state.picked = []; state.plan = {}; state.edits = {}; state.gone = {}; state.keyReport = null;
  state.area = REGIONS[0]; state.multi = false; state.activeCg = null; state.editing = null; state.scroll = {};
+ state.openKind = 'all'; state.cgKind = state.ongoing ? 'ong' : 'all';
  go('select');
 }
 function refreshView() {
@@ -59,7 +71,10 @@ function refreshView() {
  else { refreshSelect(); }
 }
 function debounce(fn, ms) { var t = null; return function () { clearTimeout(t); t = setTimeout(fn, ms); }; }
-function loadClientsForPicked() { ensureInfo(pickedExistingClientIds(), debounce(refreshView, 250)); }
+function loadClientsForPicked() {
+ ensureInfo(pickedExistingClientIds(), debounce(refreshView, 250));
+ loadRec(pickedExistingShifts(), recProgress);
+}
 function viewSelect(root) {
  var weekSel = el('select', { class: 'mk-week-select', id: 'weekSel', 'aria-label': 'Week' });
  var loadBtn = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'loadKeyBtn', text: 'Load key (.xlsx)' });
@@ -83,7 +98,7 @@ function viewSelect(root) {
   box, caption, status, report,
   el('div', { class: 'mk-reload-row' }, [reload])
  ]));
- weekSel.addEventListener('change', function () { changeWeek(Number(weekSel.value)); });
+ weekSel.addEventListener('change', function () { changeWeek(weekSel.value === 'ong' ? 'ong' : Number(weekSel.value)); });
  loadBtn.addEventListener('click', function () { fileIn.click(); });
  fileIn.addEventListener('change', function () {
   var f = fileIn.files && fileIn.files[0];
@@ -151,14 +166,23 @@ function fillWeekOptions() {
  WEEK_OPTIONS.forEach(function (o) {
   var label = o.name;
   if (state.week) { label += ' (' + rangeLabel(isoAddDays(state.week.dates[0], 7 * (o.n - state.weeks))) + ')'; }
-  sel.appendChild(el('option', { value: String(o.n), selected: o.n === state.weeks, disabled: oldBookmark && o.n !== DEFAULT_WEEKS, text: label }));
+  sel.appendChild(el('option', { value: String(o.n), selected: !state.ongoing && o.n === state.weeks, disabled: oldBookmark && o.n !== DEFAULT_WEEKS, text: label }));
  });
- sel.value = String(state.weeks);
+ var ongLabel = 'Ongoing (repeating shifts)';
+ if (state.week) { ongLabel += ' \u00B7 starting ' + rangeLabel(isoAddDays(state.week.dates[0], 7 * (ONGOING_WEEKS - state.weeks))); }
+ sel.appendChild(el('option', { value: 'ong', selected: state.ongoing, disabled: !recOk(), text: ongLabel }));
+ sel.value = state.ongoing ? 'ong' : String(state.weeks);
  var note = $('weekNote');
  if (note) {
-  note.textContent = oldBookmark
-   ? 'Your MockUp bookmark is an older version, so only Next week can be loaded. Delete it and drag the new MockUp button from the WSTools home page to unlock This week and Two weeks out.'
-   : '';
+  if (oldBookmark) {
+   note.textContent = 'Your mockUp bookmark is an older version, so only Next week can be loaded. Delete it and drag the new mockUp button from the WSTools home page to unlock This week, Two weeks out and Ongoing.';
+  } else if (!recOk()) {
+   note.textContent = 'Ongoing schedules and repeating shifts need the newest mockUp bookmark. Delete yours and drag the new mockUp button from the WSTools home page.';
+  } else if (state.ongoing) {
+   note.textContent = 'Ongoing: only repeating open shifts are offered, using next week as the example week. Approving gives the caregiver each shift every week from that day on.';
+  } else {
+   note.textContent = '';
+  }
  }
 }
 function renderKeyReport() {
@@ -185,7 +209,7 @@ function refreshSelect() {
  if (!cap || !st) { return; }
  fillWeekOptions();
  cap.textContent = '';
- cap.appendChild(document.createTextNode(plural(state.caregivers.length, 'caregiver') + ' for the week of '));
+ cap.appendChild(document.createTextNode(plural(state.caregivers.length, 'caregiver') + (state.ongoing ? ' \u00B7 ongoing schedules starting the week of ' : ' for the week of ')));
  cap.appendChild(el('strong', { text: weekLabel(true) }));
  if (state.keyMsg) { st.textContent = state.keyMsg; }
  else if (state.loadError) { st.textContent = 'Could not load: ' + state.loadError; }
@@ -193,7 +217,7 @@ function refreshSelect() {
   st.textContent = state.infoTotal
    ? 'Loading open shifts\u2026 looked up ' + state.infoDone + ' of ' + plural(state.infoTotal, 'client') + ' that ' + (state.infoTotal === 1 ? 'has' : 'have') + ' open shifts.'
    : 'Loading open shifts\u2026';
- } else { st.textContent = 'Open shifts are ready.'; }
+ } else { st.textContent = 'Open shifts are ready.' + recStatus(); }
  var busy = !state.dataReady && !state.loadError, sel = $('weekSel'), lb = $('loadKeyBtn');
  if (sel) { sel.disabled = busy; }
  if (lb) { lb.disabled = !state.dataReady; lb.title = state.dataReady ? '' : 'Available once WellSky finishes loading'; }
@@ -221,10 +245,18 @@ async function reloadAll(newWeeks) {
  }
  refreshSelect();
 }
-async function changeWeek(n) {
- if (n === state.weeks) { return; }
+/* v is 0, 1, 2 (a week) or 'ong' (Ongoing: repeating shifts only, using next week as the example week). */
+async function changeWeek(v) {
+ var ong = v === 'ong', w = ong ? ONGOING_WEEKS : v;
+ if (ong === state.ongoing && w === state.weeks) { return; }
  if (hasMocks() && !confirm('Changing the week clears the mocks you have built. Continue?')) { fillWeekOptions(); return; }
- await reloadAll(n);
+ var prevOng = state.ongoing;
+ state.ongoing = ong;
+ state.cgKind = ong ? 'ong' : 'all';
+ state.openKind = 'all';
+ if (w === state.weeks && state.week) { clearMocks(); refreshSelect(); return; }
+ await reloadAll(w);
+ if (state.loadError) { state.ongoing = prevOng; state.cgKind = prevOng ? 'ong' : 'all'; refreshSelect(); }
 }
 function viewBuild(root) {
  state.picked.forEach(ensurePlan);
@@ -246,7 +278,10 @@ function viewBuild(root) {
  loadClientsForPicked();
 }
 function visibleOpens() {
- return state.opens.filter(function (o) { return infoOf(o.clientId).regions.indexOf(state.area) > -1 && (state.multi || addCount(o.id) === 0); });
+ var kind = state.ongoing ? 'ong' : (recOk() ? state.openKind : 'all');
+ return state.opens.filter(function (o) {
+  return infoOf(o.clientId).regions.indexOf(state.area) > -1 && (state.multi || addCount(o.id) === 0) && kindMatch(kind, isOng(o));
+ });
 }
 function missingAreaClients() {
  if (!state.dataReady) { return []; }
@@ -265,17 +300,24 @@ function visitBadge(s, withTimes) {
  var t = withTimes && s.start != null && s.end != null ? ' \u00B7 ' + fmtShort(s.start) + '\u2013' + fmtShort(s.end) : '';
  return el('span', { class: 'mk-visit', text: 'Visit ' + s.visit + ' of ' + s.visits + t });
 }
+function repBadge(text) { return text ? el('span', { class: 'mk-rep', text: text }) : null; }
 function renderOpen() {
  if (!ui.openBody) { return; }
  var sT = ui.openBody.scrollTop, sL = ui.openBody.scrollLeft;
  clearNode(ui.openHead);
- ui.openHead.appendChild(el('h2', { class: 'mk-panel-title', text: 'Open shifts' }));
+ ui.openHead.appendChild(el('h2', { class: 'mk-panel-title', text: state.ongoing ? 'Ongoing open shifts' : 'Open shifts' }));
  var right = el('div', { class: 'mk-head-right' }), missing = missingAreaClients();
+ if (recOk() && state.recDone < state.recTotal) {
+  right.appendChild(el('span', { class: 'mk-recnote', 'aria-live': 'polite', text: 'Checking repeats\u2026 ' + state.recDone + ' of ' + state.recTotal }));
+ }
  if (missing.length) {
   right.appendChild(el('details', { class: 'mk-warn' }, [
    el('summary', { text: '\u26A0 ' + plural(missing.length, 'client') + ' missing an area tag' }),
    el('div', { class: 'mk-warn-body' }, [el('p', { text: missing.join(', ') }), el('p', { class: 'hint', text: 'Their open shifts are hidden from the lists.' })])
   ]));
+ }
+ if (recOk() && !state.ongoing) {
+  right.appendChild(kindChips(state.openKind, function (k) { state.openKind = k; renderOpen(); }, 'Show open shifts'));
  }
  var areas = el('div', { class: 'chips mk-area-chips', role: 'group', 'aria-label': 'Area' });
  REGIONS.forEach(function (r) {
@@ -302,11 +344,12 @@ function renderOpen() {
  renderOpenFoot();
 }
 function openTile(o) {
- var cnt = addCount(o.id), info = infoOf(o.clientId);
- var tile = el('div', { class: 'mk-tile mk-otile' + (cnt ? ' used' : ''), tabindex: '0', role: 'button', title: 'Click to add to ' + cgName(state.activeCg) + ', or drag onto a day below' }, [
+ var cnt = addCount(o.id), info = infoOf(o.clientId), ong = isOng(o);
+ var tile = el('div', { class: 'mk-tile mk-otile' + (cnt ? ' used' : '') + (ong ? ' ong' : ''), tabindex: '0', role: 'button', title: 'Click to add to ' + cgName(state.activeCg) + ', or drag onto a day below' }, [
   el('div', { class: 'mk-client', text: clientShort(o.clientId) }),
   el('div', { class: 'mk-city', text: info.city }),
   visitBadge(o, true),
+  ong ? repBadge(repText(o)) : null,
   cnt ? el('span', { class: 'mk-count', text: String(cnt), title: 'On ' + plural(cnt, 'mock schedule') }) : null
  ]);
  function add() {
@@ -323,7 +366,9 @@ function renderOpenFoot() {
  clearNode(ui.openFoot);
  var cb = el('input', { type: 'checkbox', id: 'multiCb', checked: state.multi, onchange: function (e) { state.multi = e.target.checked; renderOpen(); } });
  ui.openFoot.appendChild(el('label', { class: 'mk-toggle', for: 'multiCb' }, [cb, ' Add Shifts to Multiple Schedules']));
- ui.openFoot.appendChild(el('span', { class: 'mk-key' }, [el('i', { class: 'mk-sw open' }), ' Open  ', el('i', { class: 'mk-sw used' }), ' Already on a mock schedule (number = how many)']));
+ ui.openFoot.appendChild(el('span', { class: 'mk-key' }, [el('i', { class: 'mk-sw open' }), ' Open  ',
+  recOk() ? el('i', { class: 'mk-sw ongopen' }) : null, recOk() ? ' Ongoing (repeats)  ' : null,
+  el('i', { class: 'mk-sw used' }), ' Already on a mock schedule (number = how many)']));
  if (state.flash) { ui.openFoot.appendChild(el('span', { class: 'mk-flash', role: 'alert', text: state.flash })); }
  ui.openFoot.appendChild(el('span', { class: 'mk-foot-right', text: (ui.shownCount || 0) + ' shown \u00B7 click a shift to add it, or drag it onto a day below' }));
 }
@@ -361,12 +406,14 @@ function renderCg() {
  var extras = [hoursBadge(cg)], g = goneCount();
  if (g) { extras.push(el('span', { class: 'mk-flash mk-gonenote', text: '\u26A0 ' + plural(g, 'saved shift is', 'saved shifts are') + ' no longer available. Remove the red tiles to continue.' })); }
  ui.cgHead.appendChild(cgSwitcher(extras));
- ui.cgHead.appendChild(pillsRow(function (id) {
+ var side = el('div', { class: 'mk-head-right' }, [pillsRow(function (id) {
   var out = [], n = addedCount(id), gn = goneFor(id).length;
   if (n) { out.push(el('span', { class: 'mk-plus', text: '+' + n })); }
   if (gn) { out.push(el('span', { class: 'mk-miss', title: 'Unavailable saved shifts', text: '\u26A0 ' + gn })); }
   return out;
- }));
+ })]);
+ if (recOk()) { side.appendChild(el('div', { class: 'mk-kind-row' }, [el('span', { class: 'mk-kind-label', text: 'Highlight' }), kindChips(state.cgKind, function (k) { state.cgKind = k; renderCg(); }, 'Highlight shifts')])); }
+ ui.cgHead.appendChild(side);
  var grid = el('div', { class: 'mk-grid' });
  for (var di = 0; di < 7; di++) { grid.appendChild(cgDay(cg, di)); }
  clearNode(ui.cgBody);
@@ -533,16 +580,18 @@ function cgDay(cg, di) {
  });
  state.plan[cg][di].forEach(function (id) {
   var s = shiftOf(id), info = infoOf(s.clientId), line = clientShort(s.clientId) + (info.city ? ' \u00B7 ' + info.city : '');
+  var ong = tileOng(cg, s, id), dim = recOk() && !kindMatch(state.cgKind, ong) ? ' mk-dim' : '';
   if (s.kind === 'existing') {
-   list.appendChild(el('div', { class: 'mk-tile mk-sched' }, [
+   list.appendChild(el('div', { class: 'mk-tile mk-sched' + (ong ? ' rec' : '') + dim, title: ong ? 'Repeats in WellSky' : null }, [
     el('div', { class: 'mk-time', text: s.start != null ? fmt12(s.start) + ' \u2013 ' + fmt12(s.end) : 'Time TBD' }),
     el('div', { class: 'mk-sub', text: line })
    ]));
   } else {
-   var tile = el('div', { class: 'mk-tile mk-added' }, [
+   var tile = el('div', { class: 'mk-tile mk-added' + (ong ? ' ong' : '') + dim }, [
     el('div', { class: 'mk-client', text: clientShort(s.clientId) }),
     el('div', { class: 'mk-city', text: info.city }),
     visitBadge(s, false),
+    ong ? repBadge(repText(s)) : null,
     s.di !== di ? el('div', { class: 'mk-moved', text: 'moved from ' + DOW[s.di] }) : null,
     el('button', { type: 'button', class: 'mk-x', 'aria-label': 'Remove ' + clientShort(s.clientId), text: '\u00D7',
      onclick: function (e) { e.stopPropagation(); removeShift(cg, id); renderOpen(); renderCg(); } })
@@ -560,7 +609,9 @@ function viewReview(root) {
  ui.rvBody = el('div', { class: 'mk-review-body' });
  var foot = el('div', { class: 'mk-panel-foot mk-legend' }, [
   el('span', {}, [el('i', { class: 'mk-sw sched' }), ' Scheduled']),
+  recOk() ? el('span', {}, [el('i', { class: 'mk-sw rec' }), ' Scheduled, repeats']) : null,
   el('span', {}, [el('i', { class: 'mk-sw added' }), ' Added']),
+  recOk() ? el('span', {}, [el('i', { class: 'mk-sw ong' }), ' Added ongoing (every week)']) : null,
   el('span', {}, [el('i', { class: 'mk-sw hp' }), ' High Priority']),
   el('span', {}, [el('i', { class: 'mk-dot' }), ' No time yet']),
   el('span', { class: 'mk-foot-right', text: 'Click any time to change it.' })
@@ -648,7 +699,7 @@ function saveEdit() {
 }
 function reviewTile(cg, r) {
  var s = r.shift, info = infoOf(s.clientId), isAdded = s.kind === 'open';
- var cls = 'mk-rtile ' + (isAdded ? (r.hp ? 'hp' : 'added') : 'sched');
+ var cls = 'mk-rtile ' + (isAdded ? (r.hp ? 'hp' : (r.ong ? 'ong' : 'added')) : 'sched' + (r.rec ? ' rec' : ''));
  var editing = state.editing && state.editing.cg === cg && state.editing.id === r.id, kids = [];
  if (r.edited && !isAdded && s.start != null) { kids.push(el('div', { class: 'mk-orig', text: fmt12(s.start) + ' \u2013 ' + fmt12(s.end) })); }
  if (editing) { kids.push(editorBox(cg, r)); }
@@ -659,6 +710,17 @@ function reviewTile(cg, r) {
  kids.push(el('div', { class: 'mk-client', text: clientShort(s.clientId) }));
  if (info.city) { kids.push(el('div', { class: 'mk-city', text: info.city })); }
  if (isAdded && s.visits > 1) { kids.push(el('div', { class: 'mk-visit', text: 'Visit ' + s.visit + ' of ' + s.visits })); }
+ if (!isAdded && r.rec && r.edited) { kids.push(el('div', { class: 'mk-city', text: 'Repeats in WellSky: the new time is for this day only' })); }
+ if (isAdded && r.rec && recOk()) {
+  if (state.ongoing) {
+   kids.push(el('div', { class: 'mk-visit', text: 'Ongoing \u00B7 ' + repText(s) }));
+  } else {
+   kids.push(el('label', { class: 'mk-hp mk-ongcb', title: 'Give the caregiver this shift every week from this day on (otherwise only this one day)' }, [
+    el('input', { type: 'checkbox', checked: r.ong, onchange: function (e) { setEdit(cg, r.id).ong = e.target.checked; tidyEdit(cg, r.id); renderReview(); } }),
+    ' Add ongoing'
+   ]));
+  }
+ }
  if (isAdded) {
   kids.push(el('label', { class: 'mk-hp' }, [
    el('input', { type: 'checkbox', checked: r.hp, onchange: function (e) { setEdit(cg, r.id).hp = e.target.checked; tidyEdit(cg, r.id); renderReview(); } }),
