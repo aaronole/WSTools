@@ -6,14 +6,17 @@
    That day leaves the series at once and becomes its own open shift (even if nothing else is saved), which is then assigned like any other.
  - Ongoing ("Edit this shift and all following"): POST /scheduling/slice-shift/SERIES/ (start_time, end_time, start_date, end_date, timezone)
    answers {shift_id: NEWSERIES, success: true}. The old series ends before that day; the new open series starts that day and is then
-   assigned (its repeat settings and end date are kept). Earlier weeks are never touched. */
+   assigned (its repeat settings and end date are kept). Earlier weeks are never touched.
+ Cancelled by Office shifts (recorded Jan 2027): the edit form has no status field (status lives in the shift pop-up: 110 Open, 170 Cancelled
+ by Office). Putting a caregiver on the shift un-cancels it, so after saving, the schedule page must show it as Scheduled for that caregiver,
+ or the run stops with CHECK MANUALLY. */
 'use strict';
 var apSt = {};
 var AP_OVERRIDES = ['override_conflicts', 'override_auths', 'override_ot', 'override_adhoc_carelog_conflict'];
 function apGet(cg) {
  return apSt[cg] || (apSt[cg] = { phase: 'idle', ops: [], log: [], busy: false, error: '', stopReq: false, cur: -1, summary: '', summaryBad: false });
 }
-function apLog(s, line) { s.log.push(new Date().toLocaleTimeString() + '  ' + line); }
+function apLog(s, line) { s.log.push(new Date().toLocaleTimeString() + ' ' + line); }
 function apMdy(iso) { var p = iso.split('-'); return p[1] + '/' + p[2] + '/' + p[0]; }
 function apClock(min) {
  var m = ((min % 1440) + 1440) % 1440, h = Math.floor(m / 60);
@@ -72,7 +75,7 @@ function apOps(cg) {
   rows.forEach(function (r) {
    var s = r.shift, k = s.eventId + '@' + s.date, sp = state.splits[k];
    var base = { cg: cg, id: r.id, origKey: k, eventId: sp || s.eventId, wasSplit: !!sp, newId: '', clientId: s.clientId, date: s.date, di: di,
-    orig: { start: s.start, end: s.end }, to: r.time, hp: r.hp, series: false, rec: r.rec, status: 'pending', note: '' };
+    orig: { start: s.start, end: s.end }, to: r.time, hp: r.hp, series: false, rec: r.rec, cancelled: !!s.cancelled, status: 'pending', note: '' };
    if (s.kind === 'open') {
     base.kind = 'assign';
     base.series = !!r.ong;
@@ -337,7 +340,7 @@ async function apFinal(cg, ops, s) {
  problems.forEach(function (p) { apLog(s, 'FULL SCHEDULE CHECK FAILED | ' + p); });
  return false;
 }
-function apTag(op) { return op.series ? ' (ongoing)' : (op.rec ? ' (this day only)' : ''); }
+function apTag(op) { return (op.series ? ' (ongoing)' : (op.rec ? ' (this day only)' : '')) + (op.cancelled ? ' (was cancelled by office)' : ''); }
 function apOpLine(op) {
  var city = infoOf(op.clientId).city;
  return DOW[op.di] + ' ' + apMdy(op.date) + ' | ' + clientShort(op.clientId) + (city ? ' (' + city + ')' : '') + ' | ' + rangeText(op.to) + ' | ' + (op.kind === 'assign' ? 'assign to ' + cgName(op.cg) : 'change time') + apTag(op);
@@ -349,7 +352,8 @@ function apOpText(op) {
   var moved = op.to && (op.to.start !== op.orig.start || op.to.end !== op.orig.end);
   var when = op.series ? 'every ' + DOW[op.di] + ' from ' + monthDay(op.date) : day;
   return 'Assign ' + who + ' \u00B7 ' + when + ' \u00B7 ' + (op.to ? rangeText(op.to) : 'Time TBD') + (moved ? ' (the open shift was ' + rangeText(op.orig) + ')' : '') +
-   (op.series ? ' \u2014 ongoing' : (op.rec ? ' \u2014 this day only; the rest of the series stays open' : ''));
+   (op.series ? ' \u2014 ongoing' : (op.rec ? ' \u2014 this day only; the rest of the series stays open' : '')) +
+   (op.cancelled ? ' \u2014 was cancelled by office; assigning it puts it back on the schedule' : '');
  }
  return 'Change the time of ' + who + ' \u00B7 ' + day + ' \u00B7 ' + rangeText(op.orig) + ' to ' + rangeText(op.to) + (op.rec ? ' \u2014 this day only' : '');
 }
@@ -423,6 +427,17 @@ async function apRun(cg) {
    }
    var v = await apVerify(op, series);
    if (v.bad) { op.status = 'bad'; op.note = v.note; apLog(s, 'CHECK MANUALLY | ' + apOpLine(op) + ' | ' + v.note); apStop(s, v.note + '. Check this shift in WellSky; nothing else was changed.'); }
+   /* A cancelled shift's edit form has no status, so the schedule page must now show it as Scheduled for this caregiver. */
+   if (op.cancelled) {
+    var vw = await apVerifyWeek(op);
+    if (vw.bad) {
+     op.status = 'bad';
+     op.note = 'WellSky saved ' + cgName(op.cg) + ' on this shift, but the schedule page does not show it as Scheduled for them (it may still say Cancelled by Office). Set its status to Scheduled in WellSky';
+     apLog(s, 'CHECK MANUALLY | ' + apOpLine(op) + ' | ' + op.note);
+     apStop(s, op.note + '. Nothing else was changed.');
+    }
+    v.note += '; no longer cancelled (shows as Scheduled)';
+   }
    op.status = 'ok'; op.note = v.note;
    apLog(s, 'OK | ' + apOpLine(op) + ' | ' + v.note);
    if (s.stopReq && i < s.ops.length - 1) { s.phase = 'stopped'; s.error = 'Stopped as you asked. The shifts above are saved; the rest were not touched.'; s.busy = false; apDraw(cg); return; }
@@ -473,6 +488,7 @@ function apDraw(cg) {
   var blocked = s.ops.filter(function (o) { return o.status === 'blocked'; }).length;
   var assigns = s.ops.filter(function (o) { return o.kind === 'assign'; }).length, retimes = s.ops.length - assigns;
   var ongoing = s.ops.filter(function (o) { return o.series; }).length, oneDay = s.ops.filter(function (o) { return o.rec && !o.series && !o.wasSplit; }).length;
+  var cancelled = s.ops.filter(function (o) { return o.cancelled; }).length;
   if (blocked) {
    box.appendChild(el('p', { class: 'mk-act-bad', text: plural(blocked, 'shift') + ' cannot be updated automatically. Fix ' + (blocked === 1 ? 'it' : 'them') + ' (on the Build or Review tab, or in WellSky) and check again. Nothing has been changed.' }));
    row.appendChild(el('button', { type: 'button', class: 'btn btn-primary', text: 'Check again', onclick: function () { apCheckAll(cg); } }));
@@ -480,10 +496,12 @@ function apDraw(cg) {
    box.appendChild(el('p', { text: 'Ready: ' + (assigns ? plural(assigns, 'shift') + ' will be assigned to ' + cgName(cg) : '') + (assigns && retimes ? ' and ' : '') + (retimes ? plural(retimes, 'time') + ' will be changed' : '') + ' in WellSky. This changes the real schedule.' }));
    if (ongoing) { box.appendChild(el('p', { class: 'mk-act-ong', text: plural(ongoing, 'shift') + ' will be ongoing: WellSky ends each series before that day and starts a new one there, assigned to ' + cgName(cg) + ' every week until the series\u2019 end date. Earlier weeks are not changed.' })); }
    if (oneDay) { box.appendChild(el('p', { class: 'hint', text: plural(oneDay, 'repeating shift') + ' will change for that one day only (WellSky splits the day off its series first; the rest of the series is not changed).' })); }
+   if (cancelled) { box.appendChild(el('p', { class: 'hint', text: plural(cancelled, 'shift is', 'shifts are') + ' Cancelled by Office in WellSky. Assigning ' + cgName(cg) + ' puts ' + (cancelled === 1 ? 'it' : 'them') + ' back on the schedule; mockUp then checks the schedule page shows ' + (cancelled === 1 ? 'it' : 'each one') + ' as Scheduled and stops if not.' })); }
    if (s.ops.some(function (o) { return o.hp; })) { box.appendChild(el('p', { class: 'hint', text: 'High Priority marks are only in mockUp; WellSky has no place for them.' })); }
    row.appendChild(el('button', { type: 'button', class: 'btn btn-danger', text: 'Update WellSky now', onclick: function () {
     if (confirm('Update the real WellSky schedule for ' + cgName(cg) + '?\n\n' + s.ops.length + ' shift' + (s.ops.length === 1 ? '' : 's') + ' will be saved, one at a time.' +
-      (ongoing ? '\n' + ongoing + ' of them will be ongoing (every week from that day on).' : '') + ' WellSky\u2019s own conflict and overtime warnings are not overridden.')) { apRun(cg); }
+      (ongoing ? '\n' + ongoing + ' of them will be ongoing (every week from that day on).' : '') +
+      (cancelled ? '\n' + cancelled + ' of them ' + (cancelled === 1 ? 'is' : 'are') + ' Cancelled by Office and will be put back on the schedule.' : '') + ' WellSky\u2019s own conflict and overtime warnings are not overridden.')) { apRun(cg); }
    } }));
   }
   row.appendChild(el('button', { type: 'button', class: 'btn btn-ghost', text: 'Cancel', onclick: function () { s.phase = 'idle'; apDraw(cg); } }));
