@@ -1,4 +1,4 @@
-/* MockUp start-up: wiring, and a quick self-check that every file was pasted completely and correctly. */
+/* mockUp start-up: wiring, and a quick self-check that every file was pasted completely and correctly. */
 'use strict';
 var EXPECTED_FILES = ['core.js', 'bookmarklet.js', 'files.js', 'app.js', 'ready.js'];
 function wireStandalone() {
@@ -44,7 +44,7 @@ function wireEmbedded() {
  $('backBtn').addEventListener('click', goBack);
  $('nextBtn').addEventListener('click', goNext);
  $('closeBtn').addEventListener('click', function () {
-  if (state.picked.length && state.step !== 'select' && !confirm('Close MockUp? Your mock schedules will be lost (use Save key on the Ready tab to keep them).')) { return; }
+  if (state.picked.length && state.step !== 'select' && !confirm('Close mockUp? Your mock schedules will be lost (use Save key on the Ready tab to keep them).')) { return; }
   if (state.parentOrigin) { window.parent.postMessage({ type: 'mk-close' }, state.parentOrigin); }
  });
  window.addEventListener('message', function (e) {
@@ -68,7 +68,7 @@ function wireEmbedded() {
  window.parent.postMessage({ type: 'mk-ready' }, '*');
  setTimeout(function () {
   if (!state.connected) {
-   $('connectStatus').textContent = 'Could not connect to WellSky. Close this window and click the MockUp bookmark again from a WellSky page.';
+   $('connectStatus').textContent = 'Could not connect to WellSky. Close this window and click the mockUp bookmark again from a WellSky page.';
   }
  }, 6000);
 }
@@ -88,6 +88,10 @@ async function selfCheck() {
   eq('hoursOf', [hoursOf(540, 570), hoursOf(540, 630)], [1, 1.5]);
   var fit = fitDay([{ id: 'a', anchor: { start: 600, end: 660 }, os: 600, oe: 660, g: 15 }, { id: 'x', anchor: null, os: 900, oe: 960, g: 15 }, { id: 'b', anchor: { start: 840, end: 900 }, os: 840, oe: 900, g: 15 }]);
   eq('fitDay', fit.x, { start: 765, end: 825 });
+  eq('parseBubble', parseBubble(JSON.stringify({ shift_id: 5, repeats: true, parent_shift_id: null, bubble_html: '<p>Schedule: Repeats weekly on starting on Jan 04, 2027 until Feb 19, 2027 from 09:30 AM</p>' }), '5'), { repeats: true, parent: '', every: 'weekly', until: '2027-02-19' });
+  eq('parseBubble other id', parseBubble(JSON.stringify({ shift_id: 6, repeats: false }), '5'), null);
+  eq('bubblePath', bubblePath({ eventId: '5', rs: '2027-01-11 09:30:00-0700', re: '2027-01-11 10:30:00-0700' }), '/dashboard/bubble/?id=5&type=shift&start=2027-01-11%2009%3A30%3A00-0700&end=2027-01-11%2010%3A30%3A00-0700&view_by=caregiver');
+  eq('uniqueId', [uniqueId({}, 'o', '5', '2027-01-11'), uniqueId({ o5: 1 }, 'o', '5', '2027-01-13')], ['o5', 'o5-20270113']);
   eq('crc32', crc32(utf8('123456789')), 0xCBF43926);
   eq('pdf header', String.fromCharCode.apply(null, buildPdf([{ name: 'T', week: 'W', totalText: 'x', days: [0, 1, 2, 3, 4, 5, 6].map(function () { return { label: 'd', items: [] }; }) }]).slice(0, 8)), '%PDF-1.4');
   eq('time cells', [parseTimeCell('1:00 PM'), parseTimeCell('12:15 AM'), parseDateCell('2026-12-28')], [780, 15, '2026-12-28']);
@@ -98,7 +102,7 @@ async function selfCheck() {
 }
 function showCheckBanner(bad) {
  var box = el('div', { class: 'notice', role: 'alert' }, [
-  el('strong', { text: 'MockUp found a problem with its own files: ' }),
+  el('strong', { text: 'mockUp found a problem with its own files: ' }),
   bad.join('; ') + '. A file was probably cut off or has a typo from copying. Re-paste the file(s) named above, or tell Aaron\u2019s assistant exactly what this says.'
  ]);
  var main = $('main');
