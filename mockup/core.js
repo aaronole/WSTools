@@ -111,6 +111,7 @@ function isoAddDays(iso, n) {
  var p = isoParts(iso), d = new Date(Date.UTC(p.y, p.m - 1, p.d + n));
  return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
 }
+function todayIso() { var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
 function mdyToIso(s) {
  var m = String(s || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
  return m ? m[3] + '-' + pad(+m[1]) + '-' + pad(+m[2]) : '';
@@ -267,12 +268,14 @@ function weekColumns(row) {
  for (var i = 0; i < 7; i++) { dates.push(isoAddDays(sunday, i)); }
  return { dates: dates, cols: cols };
 }
+/* Open shifts = OPEN_SHIFT tiles plus CANCELLED_BY_OFFICE tiles with no caregiver (the office cancels unfilled shifts
+   ahead of time). Those are marked cancelled: true; past days are skipped. Cancelled by client or caregiver stay hidden. */
 function parseWeek(html) {
  var doc = new DOMParser().parseFromString(html, 'text/html');
  var rows = doc.querySelectorAll('tr.sched_row');
  if (!rows.length) { throw new Error('No clients were found on the schedule page. Make sure you are logged in to WellSky.'); }
  var wk = weekColumns(rows[0]);
- var dates = wk.dates;
+ var dates = wk.dates, today = todayIso();
  var out = { dates: dates, existing: {}, byId: {}, opens: [], clients: {} };
  Array.prototype.forEach.call(rows, function (row) {
   var cid = row.getAttribute('data-client-id') || '';
@@ -283,17 +286,19 @@ function parseWeek(html) {
    if (di == null) { return; }
    Array.prototype.forEach.call(td.querySelectorAll('._event'), function (ev) {
     var cl = ' ' + ev.className + ' ';
-    if (/ CANCELLED/.test(cl)) { return; }
     var eid = ev.getAttribute('data-event-id') || '';
     if (!/^\d+$/.test(eid)) { return; }
-    var rs = ev.getAttribute('data-start') || '', re = ev.getAttribute('data-end') || '';
-    var t = evtTimes(rs, re);
     var cgLink = ev.querySelector('a.name[href*="/caregivers/"]');
     var cg = cgLink ? ((cgLink.getAttribute('href') || '').match(/\/caregivers\/(\d+)/) || [])[1] : '';
-    if (cl.indexOf(' OPEN_SHIFT ') > -1) {
+    var byOffice = cl.indexOf(' CANCELLED_BY_OFFICE ') > -1 && !cg;
+    if (/ CANCELLED/.test(cl) && !byOffice) { return; }
+    if (byOffice && dates[di] < today) { return; }
+    var rs = ev.getAttribute('data-start') || '', re = ev.getAttribute('data-end') || '';
+    var t = evtTimes(rs, re);
+    if (cl.indexOf(' OPEN_SHIFT ') > -1 || byOffice) {
      var oid = uniqueId(out.byId, 'o', eid, dates[di], rs);
      if (!oid) { return; }
-     var o = { id: oid, kind: 'open', eventId: eid, date: dates[di], di: di, start: t.start, end: t.end, rs: rs, re: re, clientId: cid, visit: 1, visits: 1 };
+     var o = { id: oid, kind: 'open', eventId: eid, date: dates[di], di: di, start: t.start, end: t.end, rs: rs, re: re, clientId: cid, visit: 1, visits: 1, cancelled: byOffice };
      out.byId[oid] = o;
      out.opens.push(o);
     } else if (cg) {
